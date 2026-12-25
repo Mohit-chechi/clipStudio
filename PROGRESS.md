@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.9 (Vite `/api` proxy + `/styleguide` page) built and verified; awaiting human approval of `/styleguide`
-- **Next step:** Milestone 2 — Step 2.1 (One folder per video: `data/videos/<id>/`)
+- **Current step:** Milestone 2 — Step 2.1 (One folder per video) done
+- **Next step:** Milestone 2 — Step 2.2 (Local file copy + `ffprobe` validation and limits)
 
 ## Done
 
@@ -22,7 +22,9 @@
   - **1.6 Styling:** Installed `tailwindcss` (`^4.3.5`) + `@tailwindcss/vite` (`^4.3.5`), configured Vite plugin and `@/*` alias in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, and initialized `shadcn/ui` (`base-nova`, CSS variables, `pointer`). Verified `npm run build`, backend `pytest` (8 passed), and `ruff check` (`7657c80`).
   - **1.7 Libraries:** Installed `motion` (`^15.0.3`), `@tanstack/react-query` (`^5.108.9`), `zustand` (`^5.1.1`), `react-router` (`^8.5.5`), `@fontsource/space-grotesk` (`^5.3.1`), and `@fontsource/inter` (`^5.3.2`) (`lucide-react` `^1.96.0` was already added in Step 1.6). Verified `npm run build`, `pytest` (8 passed), and `ruff check` (`99ddde8`).
   - **1.8 Theme:** Created `frontend/src/styles/theme.css` with all Signal Studio tokens (colours, fonts, type scale, radii, motion, `prefers-reduced-motion`) mapped to shadcn/ui variables. Updated `src/index.css` and `src/main.tsx` (bundled Inter + Space Grotesk Latin weights offline, replaced Geist import) (`733754f`).
-  - **1.9 Connect them + `/styleguide`:** Added Vite `/api` proxy to `http://127.0.0.1:8000` in `vite.config.ts`, added shadcn UI components (`card`, `input`, `label`, `dialog`, `progress`, `badge`, `skeleton`), created `ScoreRing`, `StatusChip`, and `Styleguide` page (`/styleguide`), removed unused `src/App.css`, and verified live proxy (`{"status":"ok"}` on both 8000 and 5173), `npm run build`, `npm run lint` (0 errors), `pytest` (8 passed), and `ruff check`.
+  - **1.9 Connect them + `/styleguide`:** Added Vite `/api` proxy to `http://127.0.0.1:8000` in `vite.config.ts`, added shadcn UI components (`card`, `input`, `label`, `dialog`, `progress`, `badge`, `skeleton`), created `ScoreRing`, `StatusChip`, and `Styleguide` page (`/styleguide`), removed unused `src/App.css`, and verified live proxy (`{"status":"ok"}` on both 8000 and 5173), `npm run build`, `npm run lint` (0 errors), `pytest` (8 passed), and `ruff check` (`0fe5053`).
+- **Milestone 2: Get the video**
+  - **2.1 One folder per video:** Added `backend/app/pipeline/__init__.py`, `backend/app/pipeline/ingest.py` (`generate_video_id`, `validate_video_id`, `get_video_dir`, `create_video_dir`, `IngestError`), and tests in `backend/tests/test_ingest.py`.
 
 ## Known problems / open notes
 
