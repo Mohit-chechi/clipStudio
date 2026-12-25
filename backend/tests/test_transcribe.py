@@ -12,6 +12,7 @@ import pytest
 from app.pipeline.transcribe import (
     TranscribeError,
     Word,
+    build_sentences,
     extract_audio,
     load_transcript,
     save_transcript,
@@ -185,3 +186,38 @@ def test_save_and_load_transcript_round_trip(tmp_path: Path) -> None:
     assert list(raw.keys()) == ["words"]
     assert list(raw["words"][0].keys()) == ["i", "start", "end", "text", "probability"]
     assert load_transcript(path) == words
+
+
+def test_build_sentences_splits_on_punctuation_pause_and_40_words() -> None:
+    assert build_sentences([]) == []
+
+    # 1. Punctuation split (including closing quote), exact 0.8s stays together, 0.81s splits
+    words = [
+        Word(i=0, start=0.0, end=0.5, text="First", probability=1.0),
+        Word(i=1, start=0.5, end=0.9, text='sentence."', probability=1.0),
+        Word(i=2, start=1.0, end=1.4, text="Wait", probability=1.0),
+        Word(i=3, start=2.2, end=2.5, text="here", probability=1.0),  # 0.8s pause -> same
+        Word(i=4, start=3.31, end=3.6, text="New", probability=1.0),  # 0.81s pause -> split
+        Word(i=5, start=3.6, end=4.0, text="thought?", probability=1.0),
+        Word(i=6, start=4.0, end=4.3, text="Yes!", probability=1.0),
+    ]
+    sents = build_sentences(words)
+    assert [s.id for s in sents] == [0, 1, 2, 3]
+    assert [s.text for s in sents] == [
+        'First sentence."',
+        "Wait here",
+        "New thought?",
+        "Yes!",
+    ]
+    assert sents[0].start == 0.0 and sents[0].end == 0.9
+    assert sents[1].start_word_i == 2 and sents[1].end_word_i == 3
+
+    # 2. 40-word cap split
+    long_words = [
+        Word(i=idx, start=idx * 0.2, end=idx * 0.2 + 0.15, text=f"w{idx}", probability=1.0)
+        for idx in range(45)
+    ]
+    long_sents = build_sentences(long_words)
+    assert len(long_sents) == 2
+    assert long_sents[0].end_word_i - long_sents[0].start_word_i + 1 == 40
+    assert long_sents[1].end_word_i - long_sents[1].start_word_i + 1 == 5

@@ -21,6 +21,21 @@ class Word:
     probability: float
 
 
+@dataclass(frozen=True)
+class Sentence:
+    id: int
+    start: float
+    end: float
+    text: str
+    start_word_i: int
+    end_word_i: int
+
+
+SENTENCE_PAUSE_SECONDS = 0.8
+MAX_SENTENCE_WORDS = 40
+_SENTENCE_END_CHARS = (".", "?", "!")
+
+
 class TranscribeError(RuntimeError):
     """Error with a safe, plain-English message suitable for showing to the user."""
 
@@ -197,3 +212,47 @@ def load_transcript(transcript_path: Path) -> list[Word]:
         )
         for w in raw_words
     ]
+
+
+def _ends_sentence(text: str) -> bool:
+    stripped = text.strip().rstrip("\"'”’)]}")
+    return stripped.endswith(_SENTENCE_END_CHARS)
+
+
+def build_sentences(words: list[Word]) -> list[Sentence]:
+    """Group words into sentences, splitting on `.`/`?`/`!`, pause > 0.8 s, or 40 words."""
+    if not words:
+        return []
+
+    sentences: list[Sentence] = []
+    group: list[Word] = []
+
+    def _flush() -> None:
+        if not group:
+            return
+        sentences.append(
+            Sentence(
+                id=len(sentences),
+                start=group[0].start,
+                end=group[-1].end,
+                text=" ".join(w.text for w in group),
+                start_word_i=group[0].i,
+                end_word_i=group[-1].i,
+            )
+        )
+        group.clear()
+
+    for word in words:
+        if group:
+            prev = group[-1]
+            pause = round(word.start - prev.end, 6)
+            if (
+                _ends_sentence(prev.text)
+                or pause > SENTENCE_PAUSE_SECONDS
+                or len(group) >= MAX_SENTENCE_WORDS
+            ):
+                _flush()
+        group.append(word)
+
+    _flush()
+    return sentences
