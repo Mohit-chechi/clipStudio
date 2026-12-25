@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 4 — Step 4.1 (`propose_clips` interface & providers) done
-- **Next step:** Milestone 4 — Step 4.2 (12-minute transcript chunks with 1-minute overlap)
+- **Current step:** Milestone 4 — Step 4.2 (12-minute overlapping chunks) done
+- **Next step:** Milestone 4 — Step 4.3 (`google-genai` structured JSON answer — requires `GEMINI_API_KEY` + `GEMINI_MODEL` in `.env` for live test)
 
 ## Done
 
@@ -42,7 +42,8 @@
   - **3.7 Guard:** Added `MIN_TRANSCRIPT_WORDS = 50` and `ensure_enough_speech()` raising `"This video has too little speech to make clips."` when fewer than 50 words, with tests + live check on the 37-word `Me at the zoo` transcript (`37067f0`).
   - **3.8 Free memory:** Wrapped `transcribe_audio()` in `try ... finally` clearing model/segment refs + calling `gc.collect()`, added `TranscriptResult` and `transcribe_video()`, added `python -m app.cli transcribe <video_id>`, and verified model release with `weakref` tests on both success and failure (`8924ea1`).
 - **Milestone 4: Find and score moments**
-  - **4.1 One interface:** Added `backend/app/providers/__init__.py`, `llm_base.py` (`LENGTH_CHOICES`, `LLMProviderError`, `ProposedClip`, `ClipProvider`, `FakeClipProvider`, `get_clip_provider()`), `gemini.py` (`GeminiClipProvider`), `ollama.py` (`OllamaClipProvider`), and 4 unit tests in `backend/tests/test_providers.py`.
+  - **4.1 One interface:** Added `backend/app/providers/__init__.py`, `llm_base.py` (`LENGTH_CHOICES`, `LLMProviderError`, `ProposedClip`, `ClipProvider`, `FakeClipProvider`, `get_clip_provider()`), `gemini.py` (`GeminiClipProvider`), `ollama.py` (`OllamaClipProvider`), and 4 unit tests in `backend/tests/test_providers.py` (`1cd4297`).
+  - **4.2 Chunks:** Added `backend/app/pipeline/select.py` (`CHUNK_SECONDS = 720.0`, `CHUNK_OVERLAP_SECONDS = 60.0`, `chunk_sentences()`) preserving original sentence IDs, plus 4 unit tests in `backend/tests/test_select.py`.
 
 ## Known problems / open notes
 
