@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.6 (Tailwind v4 + shadcn/ui) done
-- **Next step:** Milestone 1 — Step 1.7 (Libraries: `lucide-react`, `motion`, `@tanstack/react-query`, `zustand`, `react-router`, and `@fontsource` fonts)
+- **Current step:** Milestone 1 — Step 1.7 (Frontend libraries & fonts) done
+- **Next step:** Milestone 1 — Step 1.8 (Theme: Signal Studio CSS variables mapped to shadcn/ui)
 
 ## Done
 
@@ -19,7 +19,8 @@
   - **1.3 Settings:** Added `backend/app/__init__.py`, `backend/app/config.py` (reads `M:\clipstudio\.env` with `pydantic-settings`, validates keys per milestone via `require_for()` with plain-English `SettingsError`), `[tool.pytest.ini_options]` in `backend/pyproject.toml`, and 7 tests in `backend/tests/test_config.py` (`3a4bb5f`).
   - **1.4 Health check:** Added `backend/app/main.py` with `GET /api/health` returning `{"status": "ok"}` and `backend/tests/test_health.py` (`78378fd`).
   - **1.5 Frontend:** Scaffolded `frontend/` with `npm create vite@latest frontend -- --template react-ts --no-immediate --no-interactive --overwrite`, re-created empty `src/` subfolders, ran `npm install` (locked `package-lock.json`), verified `npm run build` (`tsc -b && vite build`), and re-ran backend `pytest` (8 passed) + `ruff check` (`36d1317`).
-  - **1.6 Styling:** Installed `tailwindcss` (`^4.3.5`) + `@tailwindcss/vite` (`^4.3.5`), configured Vite plugin and `@/*` alias in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, and initialized `shadcn/ui` (`base-nova`, CSS variables, `pointer`). Verified `npm run build`, backend `pytest` (8 passed), and `ruff check`.
+  - **1.6 Styling:** Installed `tailwindcss` (`^4.3.5`) + `@tailwindcss/vite` (`^4.3.5`), configured Vite plugin and `@/*` alias in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, and initialized `shadcn/ui` (`base-nova`, CSS variables, `pointer`). Verified `npm run build`, backend `pytest` (8 passed), and `ruff check` (`7657c80`).
+  - **1.7 Libraries:** Installed `motion` (`^15.0.3`), `@tanstack/react-query` (`^5.108.9`), `zustand` (`^5.1.1`), `react-router` (`^8.5.5`), `@fontsource/space-grotesk` (`^5.3.1`), and `@fontsource/inter` (`^5.3.2`) (`lucide-react` `^1.96.0` was already added in Step 1.6). Verified `npm run build`, `pytest` (8 passed), and `ruff check`.
 
 ## Known problems / open notes
 
