@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import cv2
 import numpy as np
 
 from app.pipeline.crop import (
+    FaceSample,
     FrameCrop,
     Shot,
     choose_shot_layouts,
@@ -20,6 +22,15 @@ from app.pipeline.crop import (
 
 OUT_W = 1080
 OUT_H = 1920
+
+
+@dataclass(frozen=True)
+class DebugStats:
+    output_path: Path
+    checked_frames: int
+    main_face_frames: int
+    inside_crop_frames: int
+    containment_ratio: float
 
 BLURRED_VERTICAL_FILTER = (
     "[0:v]split[a][b];"
@@ -453,3 +464,219 @@ def render_tracked_vertical(
         cap.release()
 
     return output_path
+
+
+def _face_inside_crop(sample: FaceSample, fc: FrameCrop) -> bool:
+    if sample.main_face is None:
+        return False
+    if fc.layout == "blur":
+        return True
+    f = sample.main_face
+    return (
+        f.x >= fc.x
+        and f.y >= fc.y
+        and (f.x + f.w) <= (fc.x + fc.w)
+        and (f.y + f.h) <= (fc.y + fc.h)
+    )
+
+
+def render_debug_video(
+    work_path: Path,
+    start: float,
+    end: float,
+    output_path: Path,
+    *,
+    encoder: str | None = None,
+) -> DebugStats:
+    """Render original video overlaid with face boxes and the smoothed crop box."""
+    if not work_path.exists() or not work_path.is_file():
+        raise RenderError("video_missing", "Working video file was not found.")
+    if start < 0 or end <= start:
+        raise RenderError("invalid_range", "Clip start and end times are not valid.")
+
+    duration = end - start
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+
+    cap = cv2.VideoCapture(str(work_path))
+    if not cap.isOpened():
+        raise RenderError("video_unreadable", "Could not open working video.")
+
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        start_frame = max(0, round(start * fps))
+        end_frame = min(total_frames, start_frame + max(1, round(duration * fps)))
+        if end_frame <= start_frame or frame_w <= 0 or frame_h <= 0:
+            raise RenderError("invalid_range", "Clip range is outside the video.")
+
+        start_t = start_frame / fps
+        end_t = end_frame / fps
+        raw_shots = detect_shots(work_path, start_time=start_t, end_time=end_t)
+        shots = [
+            Shot(
+                start_frame=max(start_frame, s.start_frame),
+                end_frame=min(end_frame, s.end_frame),
+                start_time=round(max(start_frame, s.start_frame) / fps, 3),
+                end_time=round(min(end_frame, s.end_frame) / fps, 3),
+            )
+            for s in raw_shots
+            if min(end_frame, s.end_frame) > max(start_frame, s.start_frame)
+        ] or [Shot(start_frame, end_frame, start_t, end_t)]
+
+        samples, _, _ = detect_faces_in_video(
+            work_path, start_frame=start_frame, end_frame=end_frame
+        )
+        plans = choose_shot_layouts(shots, samples)
+        crops = smooth_crop_path(plans, frame_w, frame_h, fps=fps)
+        crop_by_frame = {c.frame_idx: c for c in crops}
+        sample_by_frame = {s.frame_idx: s for s in samples}
+
+        main_face_frames = sum(1 for s in samples if s.main_face is not None)
+        inside_crop_frames = sum(
+            1
+            for s in samples
+            if s.main_face is not None
+            and s.frame_idx in crop_by_frame
+            and _face_inside_crop(s, crop_by_frame[s.frame_idx])
+        )
+        containment = (
+            inside_crop_frames / main_face_frames if main_face_frames > 0 else 1.0
+        )
+
+        # Ensure even output dimensions for yuv420p.
+        out_w = frame_w - (frame_w % 2)
+        out_h = frame_h - (frame_h % 2)
+
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-s",
+            f"{out_w}x{out_h}",
+            "-r",
+            f"{fps:.6f}",
+            "-i",
+            "pipe:0",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{duration:.3f}",
+            "-i",
+            str(work_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-fps_mode",
+            "cfr",
+            "-r",
+            "30",
+            *video_encode_args(encoder),
+            *audio_encode_args(),
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(tmp_path),
+        ]
+
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+        last_sample: FaceSample | None = None
+        with tempfile.TemporaryFile() as stderr_file:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_file,
+                shell=False,
+            )
+            try:
+                assert proc.stdin is not None
+                for frame_idx in range(start_frame, end_frame):
+                    ok, frame = cap.read()
+                    if not ok:
+                        break
+                    if frame_idx in sample_by_frame:
+                        last_sample = sample_by_frame[frame_idx]
+                    fc = crop_by_frame.get(frame_idx)
+
+                    canvas = frame[:out_h, :out_w].copy()
+                    thickness = max(1, out_w // 320)
+                    font_scale = max(0.4, out_w / 1100.0)
+
+                    if last_sample is not None:
+                        for face in last_sample.faces:
+                            is_main = face == last_sample.main_face
+                            color = (106, 217, 184) if is_main else (0, 215, 255)
+                            p1 = (round(face.x), round(face.y))
+                            p2 = (round(face.x + face.w), round(face.y + face.h))
+                            cv2.rectangle(canvas, p1, p2, color, thickness)
+                            tag = f"{'main' if is_main else 'face'} {face.score:.2f}"
+                            cv2.putText(
+                                canvas,
+                                tag,
+                                (p1[0], max(14, p1[1] - 4)),
+                                cv2.FONT_HERSHEY_SIMPLEX,
+                                font_scale,
+                                color,
+                                max(1, thickness - 1),
+                                cv2.LINE_AA,
+                            )
+
+                    if fc is not None and fc.layout == "crop":
+                        cv2.rectangle(
+                            canvas,
+                            (fc.x, fc.y),
+                            (fc.x + fc.w - 1, fc.y + fc.h - 1),
+                            (200, 184, 50),
+                            thickness + 1,
+                        )
+                        label = f"f{frame_idx} CROP"
+                    else:
+                        label = f"f{frame_idx} BLUR"
+
+                    cv2.putText(
+                        canvas,
+                        label,
+                        (8, max(20, round(24 * font_scale / 0.5))),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        font_scale,
+                        (255, 255, 255),
+                        max(1, thickness - 1),
+                        cv2.LINE_AA,
+                    )
+                    proc.stdin.write(canvas.tobytes())
+                proc.stdin.close()
+                returncode = proc.wait()
+            except BrokenPipeError:
+                returncode = proc.wait()
+            except Exception:
+                proc.kill()
+                proc.wait()
+                raise
+
+            if returncode != 0:
+                raise RenderError("render_failed", "Could not render the debug video.")
+
+        tmp_path.replace(output_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        cap.release()
+
+    return DebugStats(
+        output_path=output_path,
+        checked_frames=len(samples),
+        main_face_frames=main_face_frames,
+        inside_crop_frames=inside_crop_frames,
+        containment_ratio=round(containment, 4),
+    )

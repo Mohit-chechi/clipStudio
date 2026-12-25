@@ -14,6 +14,7 @@ from app.pipeline.render import (
     cut_clip,
     detect_video_encoder,
     render_blurred_vertical,
+    render_debug_video,
     render_tracked_vertical,
     video_encode_args,
 )
@@ -153,3 +154,20 @@ def test_render_tracked_vertical_pipes_crop_and_blur_with_audio(tmp_path: Path) 
     assert info.audio_codec == "aac"
     assert info.duration == pytest.approx(2.0, abs=0.15)
     assert info.fps == pytest.approx(30.0, abs=0.5)
+
+
+def test_render_debug_video_outputs_overlay_video_and_stats(tmp_path: Path) -> None:
+    work = _make_work_video(tmp_path / "work.mp4", duration=2)
+    out = tmp_path / "debug.mp4"
+
+    stats = render_debug_video(work, 0.0, 1.5, out)
+
+    assert stats.output_path == out
+    assert out.exists()
+    assert not (tmp_path / "debug.tmp.mp4").exists()
+    assert stats.checked_frames > 0
+    info = probe_media(out)
+    assert info.width == 640
+    assert info.height == 360
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
