@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from sqlmodel import select
 
 from app.config import VIDEOS_DIR, SettingsError, settings
 from app.db import get_engine, init_db
-from app.models import Clip, Job, Video, utc_now_iso
+from app.models import Clip, Job, Post, Video, YouTubeAccount, utc_now_iso
 from app.pipeline.captions import (
     CaptionPosition,
     CaptionStyle,
@@ -45,6 +46,12 @@ from app.pipeline.transcribe import (
     transcribe_video,
 )
 from app.providers.llm_base import LENGTH_CHOICES, LLMProviderError, get_clip_provider
+from app.providers.youtube import (
+    YouTubeError,
+    YouTubeOAuthClient,
+    decrypt_token,
+    encrypt_token,
+)
 
 PIPELINE_STAGES = ("get", "transcribe", "choose", "render", "thumbnails")
 MAX_JOB_ATTEMPTS = 3
@@ -94,6 +101,7 @@ USER_SAFE_ERRORS = (
     RenderError,
     CropError,
     ThumbnailError,
+    YouTubeError,
 )
 
 JobHandler = Callable[[Engine, Job], None]
@@ -122,6 +130,7 @@ class WorkerDeps:
     write_srt_captions: Callable[..., Any] = write_srt_captions
     select_best_frames: Callable[..., Any] = select_best_frames
     render_thumbnail: Callable[..., Any] = render_thumbnail
+    youtube_client: Any = field(default_factory=YouTubeOAuthClient)
     stage_hook: Callable[[str, int], None] | None = field(default=None)
 
 
@@ -677,6 +686,164 @@ def render_clip_job(
     reporter.report("render", 100)
 
 
+def _ensure_valid_access_token(
+    engine: Engine,
+    *,
+    user_id: str,
+    token_expires_at: str | None,
+    encrypted_access_token: str,
+    encrypted_refresh_token: str,
+    yt_client: Any,
+) -> str:
+    settings.require_for("youtube_oauth")
+    token_key = settings.token_key.strip()
+    expired = True
+    if token_expires_at:
+        try:
+            exp = datetime.fromisoformat(token_expires_at)
+            expired = (exp - datetime.now(UTC)).total_seconds() < 60
+        except ValueError:
+            expired = True
+    if not expired and encrypted_access_token:
+        return decrypt_token(encrypted_access_token, token_key)
+    if not encrypted_refresh_token:
+        raise YouTubeError("invalid_grant", "Reconnect YouTube")
+
+    refresh_token = decrypt_token(encrypted_refresh_token, token_key)
+    refreshed = yt_client.refresh_access_token(
+        refresh_token=refresh_token,
+        client_id=settings.google_client_id.strip(),
+        client_secret=settings.google_client_secret.strip(),
+    )
+    with DBSession(engine) as db:
+        db_acct = db.get(YouTubeAccount, user_id)
+        if db_acct is not None:
+            db_acct.encrypted_access_token = encrypt_token(refreshed.access_token, token_key)
+            if refreshed.refresh_token:
+                db_acct.encrypted_refresh_token = encrypt_token(refreshed.refresh_token, token_key)
+            db_acct.token_expires_at = refreshed.expires_at
+            db.add(db_acct)
+            db.commit()
+    return refreshed.access_token
+
+
+def publish_post_job(
+    engine: Engine,
+    job: Job,
+    *,
+    deps: WorkerDeps | None = None,
+) -> None:
+    """Upload a scheduled clip to YouTube as private + publishAt UTC (resumable)."""
+    d = deps or WorkerDeps()
+    with DBSession(engine) as db:
+        post = db.exec(
+            select(Post).where(Post.clip_id == job.clip_id, Post.status.in_(("draft", "uploading", "failed")))  # type: ignore[attr-defined]
+            if job.clip_id
+            else select(Post).where(Post.id == "__none__")
+        ).first()
+        if post is None:
+            # Also check if a post for this clip already has a YouTube ID (no double posts).
+            if job.clip_id:
+                existing = db.exec(
+                    select(Post).where(Post.clip_id == job.clip_id, Post.youtube_id.is_not(None))  # type: ignore[union-attr]
+                ).first()
+                if existing is not None:
+                    return
+            raise YouTubeError("post_missing", "Scheduled post was not found.")
+        if post.youtube_id:
+            return
+        clip = db.get(Clip, post.clip_id)
+        if clip is None or not clip.file_path:
+            raise YouTubeError("clip_missing", "Rendered clip file is not ready yet.")
+        account = db.get(YouTubeAccount, post.user_id)
+        if account is None:
+            post.status = "failed"
+            post.error = "Reconnect YouTube"
+            db.add(post)
+            db.commit()
+            raise YouTubeError("reconnect_required", "Reconnect YouTube")
+        target_post_id = post.id
+        title = post.title
+        description = post.description
+        made_for_kids = post.made_for_kids
+        publish_at = post.publish_at
+        saved_upload_url = post.upload_url
+        clip_rel_path = clip.file_path
+        acct_user_id = account.user_id
+        acct_expires_at = account.token_expires_at
+        acct_enc_access = account.encrypted_access_token
+        acct_enc_refresh = account.encrypted_refresh_token
+        post.status = "uploading"
+        post.error = None
+        db.add(post)
+        db.commit()
+
+    root = d.videos_dir.resolve()
+    file_path = (root / clip_rel_path).resolve()
+    if not file_path.is_relative_to(root) or not file_path.exists():
+        with DBSession(engine) as db:
+            p = db.get(Post, target_post_id)
+            if p is not None:
+                p.status = "failed"
+                p.error = "Rendered clip file was not found."
+                db.add(p)
+                db.commit()
+        raise YouTubeError("clip_missing", "Rendered clip file was not found.")
+
+    try:
+        access_token = _ensure_valid_access_token(
+            engine,
+            user_id=acct_user_id,
+            token_expires_at=acct_expires_at,
+            encrypted_access_token=acct_enc_access,
+            encrypted_refresh_token=acct_enc_refresh,
+            yt_client=d.youtube_client,
+        )
+        upload_url = saved_upload_url
+        if not upload_url:
+            upload_url = d.youtube_client.start_resumable_upload(
+                access_token=access_token,
+                file_size=file_path.stat().st_size,
+                title=title,
+                description=description,
+                made_for_kids=made_for_kids,
+                publish_at_utc=publish_at,
+            )
+            with DBSession(engine) as db:
+                p = db.get(Post, target_post_id)
+                if p is not None:
+                    p.upload_url = upload_url
+                    db.add(p)
+                    db.commit()
+
+        youtube_id = d.youtube_client.upload_file_resumable(
+            upload_url=upload_url,
+            file_path=file_path,
+        )
+    except (YouTubeError, SettingsError) as exc:
+        with DBSession(engine) as db:
+            p = db.get(Post, target_post_id)
+            if p is not None:
+                p.status = "failed"
+                p.error = (
+                    "Reconnect YouTube"
+                    if isinstance(exc, YouTubeError) and exc.code == "invalid_grant"
+                    else str(exc)
+                )
+                db.add(p)
+                db.commit()
+        raise
+
+    with DBSession(engine) as db:
+        p = db.get(Post, target_post_id)
+        if p is not None:
+            p.youtube_id = youtube_id
+            p.status = "scheduled" if p.publish_at else "posted"
+            p.error = None
+            db.add(p)
+            db.commit()
+
+
 def default_job_handler(
     engine: Engine,
     job: Job,
@@ -688,6 +855,9 @@ def default_job_handler(
         return
     if job.type == "render_clip":
         render_clip_job(engine, job, deps=deps)
+        return
+    if job.type == "publish_post":
+        publish_post_job(engine, job, deps=deps)
         return
     raise RuntimeError(f"Job type '{job.type}' is not supported yet.")
 

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 13 backend — Step 13.2 (YouTube OAuth connect/callback/account/disconnect + Fernet token encryption) done
-- **Next step:** Milestone 13 backend — Steps 13.3–13.7 (YouTube resumable scheduled upload, no-double-post guard, update/cancel, result check, `invalid_grant` reconnect flag)
+- **Current step:** Milestone 13 backend — Steps 13.3, 13.4 & 13.7 (YouTube resumable upload, no-double-post guard, `invalid_grant` reconnect handling) done
+- **Next step:** Milestone 13 backend — Steps 13.5 & 13.6 (`videos.update` reschedule/cancel leaving private + post-publish result check)
 
 ## Done
 
@@ -90,7 +90,8 @@
   - **7.11 Ownership:** Added `backend/tests/test_ownership.py` auditing every registered `/api/` route for mandatory auth (`401` when signed out, except `/api/health`, `/api/login`, `/api/logout`) and proving cross-user isolation (`404 not_found`) on all 17 upload/video/clip/post endpoints plus sneaky cross-video ZIP export blocking (`9aa96f4`).
   - **7.12 Video delivery:** Added streaming `serve_range_file()` (`200`, `206 Partial Content` bounded/open/suffix ranges, `416` invalid ranges, `Accept-Ranges: bytes`, `Cache-Control: private, no-cache`) in `api/deps.py`, plus `GET /api/videos/{id}/preview`, `GET /api/clips/{id}/file`, `GET /api/clips/{id}/srt`, and `GET /api/clips/{id}/thumbnail` (all ownership-checked with `?download=1` safe filenames, no static `/data/` exposure) + tests in `tests/test_media_delivery.py` (`757c861`).
 - **Milestone 13 backend: YouTube publishing** *(building backend-first before frontend redesign)*
-  - **13.2 Connect & encrypted tokens:** Declared `cryptography==51.0.1` in `pyproject.toml`. Added `backend/app/providers/youtube.py` (`Fernet` `encrypt_token`/`decrypt_token`, `YOUTUBE_SCOPES` `youtube.upload` + `youtube.force-ssl`, offline `build_auth_url`, single-use user-bound `OAuthStateStore`, `YouTubeOAuthClient`) and `backend/app/api/youtube.py` (`GET /api/youtube/connect`, `/callback`, `/account`, `DELETE /api/youtube/account`), mounted in `main.py` + tests in `tests/test_api_youtube.py`. Live Google OAuth test remains pending `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_KEY`).
+  - **13.2 Connect & encrypted tokens:** Declared `cryptography==51.0.1` in `pyproject.toml`. Added `backend/app/providers/youtube.py` (`Fernet` `encrypt_token`/`decrypt_token`, `YOUTUBE_SCOPES` `youtube.upload` + `youtube.force-ssl`, offline `build_auth_url`, single-use user-bound `OAuthStateStore`, `YouTubeOAuthClient`) and `backend/app/api/youtube.py` (`GET /api/youtube/connect`, `/callback`, `/account`, `DELETE /api/youtube/account`), mounted in `main.py` + tests in `tests/test_api_youtube.py` (`3565845`). Live Google OAuth test remains pending `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_KEY`).
+  - **13.3/13.4/13.7 Resumable upload & guards:** Added `start_resumable_upload()` (`privacyStatus="private"`, UTC `publishAt`) and `upload_file_resumable()` (8 MB chunks, HTTP 308 resume) to `providers/youtube.py`. Wired `_ensure_valid_access_token()` and `publish_post_job()` in `worker.py` (saves `upload_url` & `youtube_id`, refuses duplicate upload when `youtube_id` exists, sets `Reconnect YouTube` on `invalid_grant`) + tests in `tests/test_youtube_upload.py`.
 
 ## Known problems / open notes
 

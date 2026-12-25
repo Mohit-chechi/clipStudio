@@ -25,6 +25,11 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 YOUTUBE_CHANNELS_URL = (
     "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true"
 )
+YOUTUBE_UPLOAD_URL = (
+    "https://www.googleapis.com/upload/youtube/v3/videos"
+    "?uploadType=resumable&part=snippet,status"
+)
+UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 OAUTH_STATE_TTL_SECONDS = 600.0
 
 
@@ -260,4 +265,134 @@ class YouTubeOAuthClient:
             access_token=access_token,
             refresh_token=str(data.get("refresh_token") or refresh_token),
             expires_at=expires_at,
+        )
+
+    def start_resumable_upload(
+        self,
+        *,
+        access_token: str,
+        file_size: int,
+        title: str,
+        description: str,
+        made_for_kids: bool,
+        publish_at_utc: str | None,
+        timeout: float = 30.0,
+    ) -> str:
+        """Initiate a YouTube resumable upload session with privacyStatus=private."""
+        status_payload: dict[str, Any] = {
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": bool(made_for_kids),
+        }
+        if publish_at_utc:
+            dt = datetime.fromisoformat(publish_at_utc).astimezone(UTC)
+            status_payload["publishAt"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        metadata = {
+            "snippet": {
+                "title": title[:100],
+                "description": description[:5000],
+                "categoryId": "22",
+            },
+            "status": status_payload,
+        }
+        body = json.dumps(metadata).encode("utf-8")
+        req = urllib.request.Request(
+            YOUTUBE_UPLOAD_URL,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+                "X-Upload-Content-Length": str(file_size),
+                "X-Upload-Content-Type": "video/mp4",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                location = resp.headers.get("Location") or resp.headers.get("location")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 401 or "invalid_grant" in raw:
+                raise YouTubeError("invalid_grant", "Reconnect YouTube") from exc
+            raise YouTubeError(
+                "upload_init_failed",
+                "Could not start YouTube upload. Please try again.",
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise YouTubeError(
+                "youtube_unreachable",
+                "Could not reach YouTube right now. Please try again.",
+            ) from exc
+
+        if not location:
+            raise YouTubeError(
+                "upload_init_failed",
+                "YouTube did not return an upload address.",
+            )
+        return location
+
+    def upload_file_resumable(
+        self,
+        *,
+        upload_url: str,
+        file_path: Any,
+        chunk_bytes: int = UPLOAD_CHUNK_BYTES,
+        timeout: float = 120.0,
+    ) -> str:
+        """Stream an MP4 file to a YouTube resumable upload URL and return `youtube_id`."""
+        total = file_path.stat().st_size
+        offset = 0
+        with file_path.open("rb") as fh:
+            while offset < total:
+                fh.seek(offset)
+                chunk = fh.read(chunk_bytes)
+                if not chunk:
+                    break
+                end = offset + len(chunk) - 1
+                req = urllib.request.Request(
+                    upload_url,
+                    data=chunk,
+                    headers={
+                        "Content-Type": "video/mp4",
+                        "Content-Length": str(len(chunk)),
+                        "Content-Range": f"bytes {offset}-{end}/{total}",
+                    },
+                    method="PUT",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        if resp.status in (200, 201):
+                            data = json.loads(resp.read().decode("utf-8"))
+                            yt_id = str(data.get("id") or "")
+                            if not yt_id:
+                                raise YouTubeError(
+                                    "upload_failed",
+                                    "YouTube finished uploading but did not return a video ID.",
+                                )
+                            return yt_id
+                        offset = end + 1
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 308:
+                        range_hdr = exc.headers.get("Range") or exc.headers.get("range") or ""
+                        if range_hdr.startswith("bytes=0-"):
+                            offset = int(range_hdr.split("-", 1)[1]) + 1
+                        else:
+                            offset = end + 1
+                        continue
+                    raw = exc.read().decode("utf-8", errors="replace")
+                    if exc.code == 401 or "invalid_grant" in raw:
+                        raise YouTubeError("invalid_grant", "Reconnect YouTube") from exc
+                    raise YouTubeError(
+                        "upload_failed",
+                        "Could not upload the video to YouTube. Please retry.",
+                    ) from exc
+                except (urllib.error.URLError, json.JSONDecodeError) as exc:
+                    raise YouTubeError(
+                        "upload_interrupted",
+                        "Upload to YouTube was interrupted. Retry to resume.",
+                    ) from exc
+
+        raise YouTubeError(
+            "upload_incomplete",
+            "YouTube upload stopped before finishing. Retry to resume.",
         )
