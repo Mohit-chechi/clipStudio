@@ -1,7 +1,23 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from app.config import DATA_DIR, settings
+
+WHISPER_CACHE_DIR = DATA_DIR / "models" / "whisper"
+
+
+@dataclass(frozen=True)
+class Word:
+    i: int
+    start: float
+    end: float
+    text: str
+    probability: float
 
 
 class TranscribeError(RuntimeError):
@@ -66,3 +82,81 @@ def extract_audio(work_path: Path, video_dir: Path) -> Path:
         raise
 
     return audio_path
+
+
+def _default_model_factory(
+    model_name: str,
+    device: str,
+    compute_type: str,
+    download_root: Path,
+) -> Any:
+    from faster_whisper import WhisperModel
+
+    download_root.mkdir(parents=True, exist_ok=True)
+    return WhisperModel(
+        model_name,
+        device=device,
+        compute_type=compute_type,
+        download_root=str(download_root),
+    )
+
+
+def transcribe_audio(
+    audio_path: Path,
+    *,
+    model_name: str | None = None,
+    device: str | None = None,
+    compute_type: str | None = None,
+    download_root: Path = WHISPER_CACHE_DIR,
+    on_progress: Callable[[float], None] | None = None,
+    model_factory: Callable[..., Any] | None = None,
+) -> tuple[list[Word], float]:
+    """Stream-transcribe `audio_path` in English with word timings and VAD filtering."""
+    if not audio_path.exists() or not audio_path.is_file():
+        raise TranscribeError("audio_missing", "Audio file was not found.")
+
+    chosen_model = model_name or settings.whisper_model
+    chosen_device = device or settings.whisper_device
+    chosen_compute = compute_type or settings.whisper_compute_type
+    factory = model_factory or _default_model_factory
+
+    model = factory(chosen_model, chosen_device, chosen_compute, download_root)
+    segments, info = model.transcribe(
+        str(audio_path),
+        language="en",
+        word_timestamps=True,
+        vad_filter=True,
+    )
+
+    duration = float(getattr(info, "duration", 0.0) or 0.0)
+    words: list[Word] = []
+    last_end = 0.0
+
+    for seg in segments:
+        seg_words = getattr(seg, "words", None) or []
+        for raw_word in seg_words:
+            text = str(getattr(raw_word, "word", "")).strip()
+            if not text:
+                continue
+            start = max(last_end, float(raw_word.start))
+            end = max(start, float(raw_word.end))
+            prob = float(getattr(raw_word, "probability", 0.0))
+            words.append(
+                Word(
+                    i=len(words),
+                    start=round(start, 3),
+                    end=round(end, 3),
+                    text=text,
+                    probability=round(max(0.0, min(1.0, prob)), 3),
+                )
+            )
+            last_end = end
+
+        if on_progress is not None and duration > 0:
+            pct = max(0.0, min(100.0, (float(seg.end) / duration) * 100.0))
+            on_progress(pct)
+
+    if on_progress is not None:
+        on_progress(100.0)
+
+    return words, duration

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 3 — Step 3.3 (10-second `faster-whisper` test on CPU `int8`) done
-- **Next step:** Milestone 3 — Step 3.4 (Full transcript with progress reporting)
+- **Current step:** Milestone 3 — Step 3.4 (Full streaming transcript with progress) done
+- **Next step:** Milestone 3 — Step 3.5 (Save `transcript.json` with `words: [{i, start, end, text, probability}]`)
 
 ## Done
 
@@ -35,7 +35,8 @@
 - **Milestone 3: Transcript**
   - **3.1 Extract audio:** Added `backend/app/pipeline/transcribe.py` (`TranscribeError`, `extract_audio()` producing mono 16 kHz `pcm_s16le` `audio.wav` atomically with `shell=False`) and 2 real FFmpeg/ffprobe tests in `backend/tests/test_transcribe.py`. Extracted real `audio.wav` for `927546a61c48681f82bed37587fb1f62` (`93d6534`).
   - **3.2 Install:** Installed `faster-whisper` (`1.2.1`, `ctranslate2 4.9.5`, `onnxruntime 1.32.0`, `av 18.1.1`) via `uv add faster-whisper`, locked in `backend/uv.lock`. Inspected `WhisperModel` signatures; all 75 tests (0 warnings) and `ruff check` passed (`9734044`).
-  - **3.3 Smoke test (CPU `int8`):** Confirmed `cuda_device_count: 0` (no NVIDIA GPU). Downloaded `small.en` into `M:\clipstudio\data\models\whisper` (one-time load+download 102.89s) and transcribed first 10s of `Me at the zoo` in `5.49s` (~1.8x realtime) with 24 word timestamps.
+  - **3.3 Smoke test (CPU `int8`):** Confirmed `cuda_device_count: 0` (no NVIDIA GPU). Downloaded `small.en` into `M:\clipstudio\data\models\whisper` (one-time load+download 102.89s) and transcribed first 10s of `Me at the zoo` in `5.49s` (~1.8x realtime) with 24 word timestamps (`bb01f9c`).
+  - **3.4 Full transcript:** Added `Word`, `WHISPER_CACHE_DIR`, and streaming `transcribe_audio()` (`language="en"`, `word_timestamps=True`, `vad_filter=True`, monotonic word times, segment-by-segment progress callback) in `backend/app/pipeline/transcribe.py` + 2 unit tests in `backend/tests/test_transcribe.py` + live full transcription of `Me at the zoo`.
 
 ## Known problems / open notes
 

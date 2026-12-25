@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import itertools
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from app.pipeline.transcribe import TranscribeError, extract_audio
+from app.pipeline.transcribe import TranscribeError, extract_audio, transcribe_audio
 
 
 def _make_work_mp4(output: Path) -> Path:
@@ -92,3 +95,70 @@ def test_extract_audio_missing_and_invalid_cleanup(tmp_path: Path) -> None:
     assert exc_info.value.code == "audio_extract_failed"
     assert not (tmp_path / "audio.tmp.wav").exists()
     assert not (tmp_path / "audio.wav").exists()
+
+
+def test_transcribe_audio_streams_segments_reports_progress_and_flags(
+    tmp_path: Path,
+) -> None:
+    wav = tmp_path / "audio.wav"
+    wav.write_bytes(b"RIFF")
+
+    captured: dict[str, Any] = {}
+    progress_seen: list[float] = []
+
+    class _FakeModel:
+        def transcribe(self, path: str, **kwargs: Any) -> tuple[Any, Any]:
+            captured["path"] = path
+            captured["kwargs"] = kwargs
+
+            def _gen() -> Any:
+                yield SimpleNamespace(
+                    end=5.0,
+                    words=[
+                        SimpleNamespace(start=0.5, end=0.9, word=" Hello,", probability=0.98),
+                        SimpleNamespace(start=0.85, end=1.2, word=" world!", probability=0.91),
+                        SimpleNamespace(start=1.2, end=1.3, word="   ", probability=0.5),
+                    ],
+                )
+                yield SimpleNamespace(
+                    end=9.5,
+                    words=[
+                        SimpleNamespace(start=5.5, end=6.1, word=" Next", probability=0.99),
+                        SimpleNamespace(start=6.1, end=6.5, word="line.", probability=0.95),
+                    ],
+                )
+
+            return _gen(), SimpleNamespace(duration=10.0)
+
+    def _factory(model: str, device: str, compute: str, root: Path) -> _FakeModel:
+        captured["model"] = (model, device, compute, root)
+        return _FakeModel()
+
+    words, duration = transcribe_audio(
+        wav,
+        model_name="small.en",
+        device="cpu",
+        compute_type="int8",
+        download_root=tmp_path / "models",
+        on_progress=progress_seen.append,
+        model_factory=_factory,
+    )
+
+    assert captured["kwargs"] == {
+        "language": "en",
+        "word_timestamps": True,
+        "vad_filter": True,
+    }
+    assert duration == 10.0
+    assert [w.text for w in words] == ["Hello,", "world!", "Next", "line."]
+    assert [w.i for w in words] == [0, 1, 2, 3]
+    # Monotonic non-overlapping timestamps
+    for prev, curr in itertools.pairwise(words):
+        assert prev.start <= prev.end <= curr.start <= curr.end
+    assert progress_seen == [50.0, 95.0, 100.0]
+
+
+def test_transcribe_audio_missing_file_raises(tmp_path: Path) -> None:
+    with pytest.raises(TranscribeError) as exc_info:
+        transcribe_audio(tmp_path / "missing.wav")
+    assert exc_info.value.code == "audio_missing"
