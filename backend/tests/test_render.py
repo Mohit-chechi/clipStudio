@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.pipeline.ingest import probe_media
+from app.pipeline.render import RenderError, cut_clip
+
+
+def _make_work_video(output: Path, duration: int = 7) -> Path:
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=duration={duration}:size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration={duration}",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        shell=False,
+    )
+    assert res.returncode == 0, f"ffmpeg failed: {res.stderr}"
+    return output
+
+
+def test_cut_clip_extracts_exact_range_and_reencodes(tmp_path: Path) -> None:
+    work = _make_work_video(tmp_path / "work.mp4", duration=7)
+    out = tmp_path / "clip.mp4"
+
+    result = cut_clip(work, 2.0, 5.0, out)
+
+    assert result == out
+    assert out.exists()
+    assert not (tmp_path / "clip.tmp.mp4").exists()
+
+    info = probe_media(out)
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.duration == pytest.approx(3.0, abs=0.15)
+    assert info.fps == pytest.approx(30.0, abs=0.5)
+
+
+def test_cut_clip_rejects_bad_inputs_and_cleans_up(tmp_path: Path) -> None:
+    with pytest.raises(RenderError) as exc_info:
+        cut_clip(tmp_path / "missing.mp4", 0.0, 2.0, tmp_path / "out.mp4")
+    assert exc_info.value.code == "video_missing"
+
+    work = _make_work_video(tmp_path / "work.mp4", duration=2)
+    with pytest.raises(RenderError) as exc_info:
+        cut_clip(work, -1.0, 1.0, tmp_path / "out.mp4")
+    assert exc_info.value.code == "invalid_range"
+
+    with pytest.raises(RenderError) as exc_info:
+        cut_clip(work, 2.0, 2.0, tmp_path / "out.mp4")
+    assert exc_info.value.code == "invalid_range"
+
+    bad = tmp_path / "bad.mp4"
+    bad.write_text("not a video", encoding="utf-8")
+    with pytest.raises(RenderError) as exc_info:
+        cut_clip(bad, 0.0, 1.0, tmp_path / "bad_out.mp4")
+    assert exc_info.value.code == "cut_failed"
+    assert not (tmp_path / "bad_out.tmp.mp4").exists()

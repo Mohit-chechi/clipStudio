@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 4 — Step 4.9 (Ollama backup provider) unit-tested; live Gemini & Ollama runs pending setup
-- **Next step:** Milestone 5 — Step 5.1 (Part A: simple vertical cut with FFmpeg `-ss` before `-i` and `-t`)
+- **Current step:** Milestone 5 — Step 5.1 (Part A: cut clip with `-ss` before `-i` and `-t`) done
+- **Next step:** Milestone 5 — Step 5.2 (Part A: 1080×1920 blurred-background vertical layout)
 
 ## Done
 
@@ -50,7 +50,9 @@
   - **4.6 Turn numbers into times:** Added `LEAD_IN_SECONDS (0.15)`, `TAIL_OUT_SECONDS (0.30)`, and `sentences_to_time_range()` in `backend/app/pipeline/select.py` (never clips into neighbouring words or past `0.0` / `video_duration`) with boundary tests in `test_select.py` (`606e5a3`).
   - **4.7 Remove bad ones:** Added `ClipCandidate`, `MAX_OVERLAP_RATIO (0.30)`, `overlap_ratio()`, and `filter_bad_clips()` (drops out-of-range lengths and clips overlapping a higher-scored clip by `> 30%`, keeping exact `30%`) with boundary tests in `test_select.py` (`7e15768`).
   - **4.8 Score:** Added `backend/app/pipeline/score.py` (exact guide formulas for `wpm_score`, `pause_score`, `pacing`, and `score`, clamped 0–100) + `select_clips()`, atomic `save_clips()`, `load_clips()` in `select.py` + `python -m app.cli select` + `tests/test_score.py` and end-to-end fake-provider test in `test_select.py` (`95661d2`).
-  - **4.9 Backup (Ollama):** Implemented `OllamaClipProvider` (`/api/generate`, JSON schema `format`, shared prompt, `call_with_retries()`, plain unreachable error, stdlib `urllib.request`) + unit tests in `test_providers.py`. Confirmed Ollama is not installed on this laptop yet; live Gemini & Ollama checks remain pending setup.
+  - **4.9 Backup (Ollama):** Implemented `OllamaClipProvider` (`/api/generate`, JSON schema `format`, shared prompt, `call_with_retries()`, plain unreachable error, stdlib `urllib.request`) + unit tests in `test_providers.py`. Confirmed Ollama is not installed on this laptop yet; live Gemini & Ollama checks remain pending setup (`c9e93e2`).
+- **Milestone 5: Vertical video and face tracking**
+  - **5.1 Cut (Part A):** Added `backend/app/pipeline/render.py` (`RenderError`, `cut_clip()` with `-ss` before `-i`, `-t`, CFR 30 fps `libx264`/AAC re-encode, atomic rename, `shell=False`) and 2 real FFmpeg tests in `backend/tests/test_render.py`.
 
 ## Known problems / open notes
 
