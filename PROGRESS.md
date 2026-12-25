@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 6 — Step 6.9 (`python -m app.cli run <file or link>`) done — **waiting at Milestone 6 Quality Gate before starting Milestone 7**
-- **Next step:** Milestone 6 Quality Gate (run ≥5 real videos with real Gemini/Ollama, rate clips in `ratings.csv`, confirm ≥3 of 5 good/usable) before Milestone 7.1
+- **Current step:** Milestone 7 — Step 7.1 (SQLite tables, WAL mode, 5s busy timeout, foreign keys) done
+- **Next step:** Milestone 7 — Step 7.2 (Worker process taking jobs atomically with `UPDATE ... RETURNING`)
 
 ## Done
 
@@ -72,11 +72,14 @@
   - **6.6 Burn in:** Added `ASSETS_FONTS_DIR`, `_escape_ffmpeg_filter_value()`, `_rel_or_abs_posix()`, and `burn_in_captions()` in `render.py` (runs FFmpeg with `cwd=clip_dir`, relative ASS/font paths on the same drive, temporary relative font staging folder when cross-drive on Windows, copies AAC audio, atomic rename, `shell=False`) + 2 tests in `test_render.py`. Rendered all 3 styles on real `Me at the zoo` clip and saved 3 still frames per style (9 PNGs) for visual inspection (`66ecd33`).
   - **6.7 SRT:** Added `format_srt_time()`, `build_srt_content()`, and atomic UTF-8 `write_srt_captions()` in `captions.py` (reuses `group_caption_words()`, times start at 0, comma decimals `HH:MM:SS,mmm`, plain text without ASS tags) + test in `test_captions.py`. Wrote real `clip.srt` alongside the Step 6.6 sample clip (`a509ecd`).
   - **6.8 Thumbnails:** Installed `pillow` (`13.0.0`, locked in `uv.lock`). Added `backend/app/pipeline/thumbnail.py` (`compute_sharpness`, `score_frame_candidate`, `select_best_frames` using Laplacian variance + YuNet face ratio keeping 3 distinct JPEGs, and `render_thumbnail` rendering `1080×1920` two-colour headlines with `Montserrat-ExtraBold.ttf`, safe margins, auto-fit font sizing, and dark readability scrim) + 3 tests in `backend/tests/test_thumbnail.py`. Generated and inspected real 3 candidate frames + final thumbnail from `Me at the zoo` (`db35bbf`).
-  - **6.9 One command:** Added `python -m app.cli run <file or link>` (`--count`, `--length`, `--style`, `--position`) chaining ingest -> transcribe -> select/score -> face-tracked vertical render -> ASS + burn-in -> SRT -> 3 clean frames + Pillow thumbnail, cleaning up `raw.mp4`. Added 2 end-to-end tests in `tests/test_cli.py`. Live real-AI `run` still requires `.env` (`GEMINI_API_KEY` + `GEMINI_MODEL` or Ollama) and ≥5 real videos for the Milestone 6 Quality Gate.
+  - **6.9 One command:** Added `python -m app.cli run <file or link>` (`--count`, `--length`, `--style`, `--position`) chaining ingest -> transcribe -> select/score -> face-tracked vertical render -> ASS + burn-in -> SRT -> 3 clean frames + Pillow thumbnail, cleaning up `raw.mp4`. Added 2 end-to-end tests in `tests/test_cli.py`. Live real-AI `run` still requires `.env` (`GEMINI_API_KEY` + `GEMINI_MODEL` or Ollama) and ≥5 real videos for the Milestone 6 Quality Gate (`4687cf0`).
+- **Milestone 7: Database, worker and accounts** *(user directed backend-first; frontend kept temporary for backend testing)*
+  - **7.1 Tables:** Added `backend/app/models.py` (all 8 spec tables: `users`, `sessions`, `uploads`, `videos`, `jobs`, `clips`, `youtube_accounts`, `posts` with `ON DELETE CASCADE` FKs) and `backend/app/db.py` (`data/app.db`, WAL mode, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `init_db()`, `get_db_session()`) + 2 tests in `backend/tests/test_db.py`.
 
 ## Known problems / open notes
 
-- **No NVIDIA GPU:** Transcription will run on CPU (`int8`); `libx264` will be used for video encoding. Please confirm **Plan A** (`small.en`) vs **Plan B** (`large-v3-turbo`) before Milestone 3.
+- **Milestone 6 Quality Gate still pending:** User explicitly redirected to build the full working **backend first** (keeping the frontend temporary for testing only, to be completely redesigned later). Real Gemini/Ollama runs (`M:\clipstudio\.env` missing) and 5-video `ratings.csv` check remain pending.
+- **No NVIDIA GPU:** Transcription runs on CPU (`int8`, `small.en`); `libx264` is used for video encoding.
 - **Disk space:** `M:` has `44.19 GB` free (just under the guide's `50 GB` target). Watch `M:\clipstudio\data\` size when processing long 1080p videos. `D:\AI-CLIPPING-PROJECT` only had `1.48 GB` free and is no longer used as the project root (original copy of `BUILD_GUIDE.MD` left untouched).
 - **Low free RAM during Step 0.1:** Only `0.93 GB` of `15.7 GB` was free when checked — closing heavy apps before Milestone 3 transcription will help.
 - **Guide minor typos:** `BUILD_GUIDE.md` mentions `C:\projects\clipstudio` in Milestone 0 (we use `M:\clipstudio`), and "Ideas to improve the project" says "after Step 16" instead of Milestone 14.
