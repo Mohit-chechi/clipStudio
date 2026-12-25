@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.3 (`config.py`) done
-- **Next step:** Milestone 1 — Step 1.4 (`GET /api/health` endpoint and test)
+- **Current step:** Milestone 1 — Step 1.4 (`GET /api/health`) done
+- **Next step:** Milestone 1 — Step 1.5 (Frontend: `npm create vite@latest frontend -- --template react-ts`)
 
 ## Done
 
@@ -16,7 +16,8 @@
 - **Milestone 1: Project skeleton and design**
   - **1.1 Folders and git:** Created folder layout (`backend/`, `frontend/`, `data/`), `.gitignore`, `.env.example`, `CLAUDE.md`, `PROGRESS.md`, and git repo (`460cd5a`).
   - **1.2 Backend:** Initialized `backend/` with `uv init --bare --no-package --vcs none --python 3.11 --name clipstudio-backend`, pinned `.python-version` to `3.11`, installed `fastapi` (`0.168.4`), `uvicorn[standard]` (`0.58.0`), `sqlmodel` (`0.0.51`), `pydantic-settings` (`2.16.4`), and dev tools `pytest` (`9.2.0`), `ruff` (`0.17.8`), `httpx` (`0.29.0`). Locked in `backend/uv.lock` (`a5ac24f`).
-  - **1.3 Settings:** Added `backend/app/__init__.py`, `backend/app/config.py` (reads `M:\clipstudio\.env` with `pydantic-settings`, validates keys per milestone via `require_for()` with plain-English `SettingsError`), `[tool.pytest.ini_options]` in `backend/pyproject.toml`, and 7 tests in `backend/tests/test_config.py`.
+  - **1.3 Settings:** Added `backend/app/__init__.py`, `backend/app/config.py` (reads `M:\clipstudio\.env` with `pydantic-settings`, validates keys per milestone via `require_for()` with plain-English `SettingsError`), `[tool.pytest.ini_options]` in `backend/pyproject.toml`, and 7 tests in `backend/tests/test_config.py` (`3a4bb5f`).
+  - **1.4 Health check:** Added `backend/app/main.py` with `GET /api/health` returning `{"status": "ok"}` and `backend/tests/test_health.py`.
 
 ## Known problems / open notes
 
