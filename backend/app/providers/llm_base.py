@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.config import settings
 from app.pipeline.transcribe import Sentence
+
+MAX_RATE_LIMIT_ATTEMPTS = 5
 
 LENGTH_CHOICES: dict[str, tuple[int, int]] = {
     "short": (20, 40),
@@ -65,6 +68,96 @@ def build_selection_prompt(
     instructions = PROMPT_TEMPLATE.format(count=count, min=min_s, max=max_s)
     lines = [f"[{s.id}] ({s.start:.1f}s) {s.text}" for s in sentences]
     return f"{instructions}\n\nTranscript:\n" + "\n".join(lines)
+
+
+def is_rate_limit_error(exc: Exception) -> bool:
+    """Detect HTTP 429 / rate-limit / quota exhaustion errors across providers."""
+    for attr in ("status_code", "code"):
+        if getattr(exc, attr, None) == 429:
+            return True
+    text = str(exc).lower()
+    return any(
+        hint in text
+        for hint in (
+            "429",
+            "rate limit",
+            "too many requests",
+            "resource_exhausted",
+            "quota exceeded",
+        )
+    )
+
+
+def parse_and_validate_proposals(
+    raw_text: str,
+    valid_sentence_ids: set[int],
+) -> list[ProposedClip]:
+    """Validate JSON schema and confirm every sentence reference exists and is ordered."""
+    parsed = ClipProposalList.model_validate_json(raw_text)
+    problems: list[str] = []
+    for idx, clip in enumerate(parsed.clips):
+        if clip.start_sentence not in valid_sentence_ids:
+            problems.append(
+                f"clip {idx}: unknown start_sentence {clip.start_sentence}"
+            )
+        if clip.end_sentence not in valid_sentence_ids:
+            problems.append(f"clip {idx}: unknown end_sentence {clip.end_sentence}")
+        if clip.start_sentence > clip.end_sentence:
+            problems.append(
+                f"clip {idx}: start_sentence {clip.start_sentence} is after "
+                f"end_sentence {clip.end_sentence}"
+            )
+    if problems:
+        raise ValueError("; ".join(problems))
+    return parsed.clips
+
+
+def call_with_retries(
+    send: Callable[[str], str],
+    base_prompt: str,
+    valid_sentence_ids: set[int],
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    base_delay: float = 1.0,
+    max_rate_limit_attempts: int = MAX_RATE_LIMIT_ATTEMPTS,
+) -> list[ProposedClip]:
+    """Call an LLM with: 1 retry on bad JSON/schema/IDs, and backoff up to 5 tries on 429."""
+    prompt = base_prompt
+    validation_retries = 0
+    rate_limit_attempts = 0
+
+    while True:
+        try:
+            raw_text = send(prompt)
+        except Exception as exc:
+            if is_rate_limit_error(exc):
+                rate_limit_attempts += 1
+                if rate_limit_attempts >= max_rate_limit_attempts:
+                    raise LLMProviderError(
+                        "rate_limited",
+                        "The AI service is busy right now. Please wait a minute and try again.",
+                    ) from exc
+                sleep(base_delay * (2 ** (rate_limit_attempts - 1)))
+                continue
+            raise LLMProviderError(
+                "llm_request_failed",
+                "Could not reach the AI service. Please try again.",
+            ) from exc
+
+        try:
+            return parse_and_validate_proposals(raw_text, valid_sentence_ids)
+        except (ValidationError, ValueError) as exc:
+            if validation_retries >= 1:
+                raise LLMProviderError(
+                    "invalid_llm_json",
+                    "The AI returned an unexpected response format. Please try again.",
+                ) from exc
+            validation_retries += 1
+            prompt = (
+                f"{base_prompt}\n\n"
+                f"Your previous reply had an error:\n{exc}\n"
+                "Fix it and return only valid JSON matching the schema."
+            )
 
 
 class ClipProvider(Protocol):

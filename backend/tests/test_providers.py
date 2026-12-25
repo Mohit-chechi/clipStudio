@@ -17,6 +17,7 @@ from app.providers.llm_base import (
     LLMProviderError,
     ProposedClip,
     build_selection_prompt,
+    call_with_retries,
     get_clip_provider,
 )
 from app.providers.ollama import OllamaClipProvider
@@ -121,9 +122,12 @@ def test_build_selection_prompt_matches_guide_format() -> None:
     assert "[1] (5.2s) Because they skip small tests." in prompt
 
 
-def test_gemini_bad_json_raises_plain_error() -> None:
+def test_gemini_bad_json_retries_once_then_fails() -> None:
+    calls: list[str] = []
+
     class _BadModels:
-        def generate_content(self, **kwargs: Any) -> Any:
+        def generate_content(self, *, contents: str, **kwargs: Any) -> Any:
+            calls.append(contents)
             return SimpleNamespace(text="not valid json")
 
     provider = GeminiClipProvider(
@@ -135,6 +139,69 @@ def test_gemini_bad_json_raises_plain_error() -> None:
     with pytest.raises(LLMProviderError) as exc_info:
         provider.propose_clips(_sample_sentences(), count=3, length=(30, 60))
     assert exc_info.value.code == "invalid_llm_json"
+    assert len(calls) == 2
+    assert "Your previous reply had an error:" in calls[1]
+
+
+def test_call_with_retries_fixes_unknown_sentence_id_on_retry() -> None:
+    prompts: list[str] = []
+    replies = iter(
+        [
+            json.dumps({"clips": [_sample_clip(end_sentence=99)]}),
+            json.dumps({"clips": [_sample_clip(end_sentence=1)]}),
+        ]
+    )
+
+    def _send(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(replies)
+
+    clips = call_with_retries(_send, "BASE", {0, 1}, sleep=lambda _: None)
+
+    assert len(clips) == 1
+    assert clips[0].end_sentence == 1
+    assert len(prompts) == 2
+    assert "unknown end_sentence 99" in prompts[1]
+
+
+def test_call_with_retries_rate_limit_backoff_and_max_5_tries() -> None:
+    class _RateLimitError(RuntimeError):
+        status_code = 429
+
+    # Succeeds on 3rd attempt
+    sleeps_ok: list[float] = []
+    attempts = 0
+
+    def _flaky_then_ok(_: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise _RateLimitError("RESOURCE_EXHAUSTED")
+        return json.dumps({"clips": [_sample_clip()]})
+
+    clips = call_with_retries(
+        _flaky_then_ok, "BASE", {0, 1}, sleep=sleeps_ok.append, base_delay=1.0
+    )
+    assert len(clips) == 1
+    assert attempts == 3
+    assert sleeps_ok == [1.0, 2.0]
+
+    # Fails after exactly 5 attempts
+    sleeps_fail: list[float] = []
+    fail_count = 0
+
+    def _always_429(_: str) -> str:
+        nonlocal fail_count
+        fail_count += 1
+        raise _RateLimitError("429 too many requests")
+
+    with pytest.raises(LLMProviderError) as exc_info:
+        call_with_retries(
+            _always_429, "BASE", {0, 1}, sleep=sleeps_fail.append, base_delay=1.0
+        )
+    assert exc_info.value.code == "rate_limited"
+    assert fail_count == 5
+    assert sleeps_fail == [1.0, 2.0, 4.0, 8.0]
 
 
 def test_real_providers_validate_settings_and_do_not_fake_results() -> None:

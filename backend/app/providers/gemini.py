@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from google import genai
 from google.genai import types
-from pydantic import ValidationError
 
 from app.config import settings
 from app.pipeline.transcribe import Sentence
 from app.providers.llm_base import (
     ClipProposalList,
-    LLMProviderError,
     ProposedClip,
     build_selection_prompt,
+    call_with_retries,
 )
 
 
@@ -27,10 +27,12 @@ class GeminiClipProvider:
         api_key: str | None = None,
         model: str | None = None,
         client: Any | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._api_key = api_key
         self._model = model
         self._client = client
+        self._sleep = sleep
 
     def _resolve_credentials(self) -> tuple[str, str]:
         api_key = self._api_key if self._api_key is not None else settings.gemini_api_key
@@ -44,10 +46,7 @@ class GeminiClipProvider:
             return self._client
         return genai.Client(api_key=api_key)
 
-    def generate_structured(self, prompt: str) -> ClipProposalList:
-        """Send `prompt` to the model from `.env` and parse a structured `ClipProposalList`."""
-        api_key, model = self._resolve_credentials()
-        client = self._get_client(api_key)
+    def _send(self, client: Any, model: str, prompt: str) -> str:
         config = types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=ClipProposalList,
@@ -58,14 +57,7 @@ class GeminiClipProvider:
             contents=prompt,
             config=config,
         )
-        raw_text = getattr(response, "text", None) or ""
-        try:
-            return ClipProposalList.model_validate_json(raw_text)
-        except ValidationError as exc:
-            raise LLMProviderError(
-                "invalid_llm_json",
-                "The AI returned an unexpected response format. Please try again.",
-            ) from exc
+        return getattr(response, "text", None) or ""
 
     def propose_clips(
         self,
@@ -73,5 +65,13 @@ class GeminiClipProvider:
         count: int,
         length: tuple[int, int],
     ) -> list[ProposedClip]:
-        prompt = build_selection_prompt(sentences, count, length)
-        return self.generate_structured(prompt).clips
+        api_key, model = self._resolve_credentials()
+        client = self._get_client(api_key)
+        base_prompt = build_selection_prompt(sentences, count, length)
+        valid_ids = {s.id for s in sentences}
+        return call_with_retries(
+            lambda prompt: self._send(client, model, prompt),
+            base_prompt,
+            valid_ids,
+            sleep=self._sleep,
+        )
