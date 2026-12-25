@@ -18,8 +18,10 @@ def test_create_user_normalizes_validates_and_never_stores_plaintext(tmp_path: P
         assert user.username == "alice_01"
         assert user.password_hash != "super-secret-pw"
         assert "super-secret-pw" not in user.password_hash
+        assert user.password_hash.startswith("$argon2id$")
         assert verify_password("super-secret-pw", user.password_hash) is True
         assert verify_password("wrong-password", user.password_hash) is False
+        assert verify_password("super-secret-pw", "not-a-valid-hash") is False
 
         with pytest.raises(AuthError) as exc_info:
             create_user(engine, "alice_01", "another-secret-pw")

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 import re
-import secrets
 from collections.abc import Callable
 
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from sqlalchemy import Engine
 from sqlmodel import Session as DBSession
 from sqlmodel import select
@@ -14,6 +13,7 @@ from app.models import User
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 MIN_PASSWORD_LEN = 8
+_PASSWORD_HASHER = PasswordHasher()
 
 
 class AuthError(RuntimeError):
@@ -44,33 +44,18 @@ def validate_password(password: str) -> None:
 
 
 def hash_password(password: str) -> str:
-    """Hash a password with salted scrypt (upgraded to Argon2id in Step 7.7)."""
-    salt = secrets.token_hex(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt.encode("ascii"),
-        n=16384,
-        r=8,
-        p=1,
-    ).hex()
-    return f"scrypt${salt}${digest}"
+    """Hash a password with Argon2id via `argon2-cffi`."""
+    return _PASSWORD_HASHER.hash(password)
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
-    if not stored_hash.startswith("scrypt$"):
+    """Verify a plaintext password against a stored Argon2 hash."""
+    if not stored_hash:
         return False
-    parts = stored_hash.split("$", 2)
-    if len(parts) != 3:
+    try:
+        return _PASSWORD_HASHER.verify(stored_hash, password)
+    except (VerifyMismatchError, InvalidHashError, VerificationError):
         return False
-    _, salt, expected_hex = parts
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt.encode("ascii"),
-        n=16384,
-        r=8,
-        p=1,
-    ).hex()
-    return hmac.compare_digest(digest, expected_hex)
 
 
 def create_user(

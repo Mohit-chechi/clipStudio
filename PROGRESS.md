@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.6 (`python -m app.cli create-user`, no public sign-up) done
-- **Next step:** Milestone 7 — Step 7.7 (Password hashing with `argon2-cffi`)
+- **Current step:** Milestone 7 — Step 7.7 (Password hashing with `argon2-cffi`) done
+- **Next step:** Milestone 7 — Step 7.8 (Sessions: random token in `HttpOnly`, `SameSite=Lax` cookie, `Secure` on HTTPS)
 
 ## Done
 
@@ -79,7 +79,8 @@
   - **7.3 Stages:** Wired `process_video_job()` and `WorkerDeps` in `backend/app/worker.py` executing all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`) with debounced 0–100 progress persisted in SQLite, portable relative clip paths, clean `raw.mp4` deletion, and `video.status` transitions (`working`/`ready`/`failed`) + stage-order/progress test in `tests/test_worker.py` (`0e979ae`).
   - **7.4 Safe files:** Confirmed all pipeline outputs write to `*.tmp.*` then rename atomically; added `_cleanup_stale_temp_files()` and artifact reuse across all 5 stages in `worker.py` (`work.mp4`/`preview.mp4`, `transcript.json`, DB `Clip` rows/`clips.json`, `clip.mp4`+`captions.srt`, `thumbnail.jpg`+`frame_1.jpg`) so retries skip finished stages + test in `tests/test_worker.py` (`25d88f4`).
   - **7.5 Recovery:** Added `MAX_JOB_ATTEMPTS = 3`, `INTERRUPTED_JOB_ERROR`, `RecoveryResult`, and `recover_interrupted_jobs()` in `worker.py` (requeues interrupted `running` jobs with `attempts < 3`, marks `>= 3` failed with a plain message and updates `video.status`). Wired into worker startup (`main()` and `run_worker_loop()`) + test in `tests/test_worker.py` (`02735cb`).
-  - **7.6 Create users:** Added `backend/app/auth.py` (`AuthError`, `validate_username`, `validate_password`, salted `scrypt` `hash_password`/`verify_password` placeholder upgraded to Argon2id in Step 7.7, `create_user`) and `python -m app.cli create-user <username>` (prompts via `getpass.getpass()`, confirms password match, no public sign-up routes) + tests in `tests/test_auth.py` and `tests/test_cli.py`.
+  - **7.6 Create users:** Added `backend/app/auth.py` (`AuthError`, `validate_username`, `validate_password`, salted `scrypt` `hash_password`/`verify_password` placeholder upgraded to Argon2id in Step 7.7, `create_user`) and `python -m app.cli create-user <username>` (prompts via `getpass.getpass()`, confirms password match, no public sign-up routes) + tests in `tests/test_auth.py` and `tests/test_cli.py` (`fe81d9a`).
+  - **7.7 Passwords:** Installed `argon2-cffi` (`25.1.0`, locked in `uv.lock`). Switched `hash_password()`/`verify_password()` in `auth.py` to Argon2id (`PasswordHasher`), handling mismatch and malformed hashes cleanly + assertion in `test_auth.py`.
 
 ## Known problems / open notes
 
