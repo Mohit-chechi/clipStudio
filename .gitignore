@@ -1,0 +1,53 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+*.token
+client_secret*.json
+
+# Local runtime data & databases
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Frontend / Node
+node_modules/
+frontend/dist/
+dist/
+
+# Model files (downloaded separately, never committed)
+*.onnx
+*.bin
+*.pt
+*.pth
+*.safetensors
+*.gguf
+*.ggml
+
+# Media, video & temporary generated files
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.srt
+*.ass
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
