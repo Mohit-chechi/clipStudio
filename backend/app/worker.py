@@ -46,6 +46,16 @@ from app.pipeline.transcribe import (
 from app.providers.llm_base import LENGTH_CHOICES, LLMProviderError, get_clip_provider
 
 PIPELINE_STAGES = ("get", "transcribe", "choose", "render", "thumbnails")
+MAX_JOB_ATTEMPTS = 3
+INTERRUPTED_JOB_ERROR = (
+    "Processing was interrupted 3 times and stopped. Click Retry to try again."
+)
+
+
+@dataclass(frozen=True)
+class RecoveryResult:
+    requeued: int
+    failed: int
 
 CLAIM_NEXT_JOB_SQL = text(
     """
@@ -133,6 +143,41 @@ def claim_next_job(engine: Engine) -> Job | None:
         error=None if row["error"] is None else str(row["error"]),
         updated_at=str(row["updated_at"]),
     )
+
+
+def recover_interrupted_jobs(
+    engine: Engine,
+    *,
+    max_attempts: int = MAX_JOB_ATTEMPTS,
+) -> RecoveryResult:
+    """On startup, requeue interrupted `running` jobs (< max_attempts) or fail them."""
+    now = utc_now_iso()
+    requeued = 0
+    failed = 0
+    with DBSession(engine) as db:
+        stuck = list(db.exec(select(Job).where(Job.status == "running")).all())
+        for job in stuck:
+            video = db.get(Video, job.video_id) if job.type == "process_video" else None
+            if job.attempts < max_attempts:
+                job.status = "queued"
+                job.error = None
+                job.updated_at = now
+                if video is not None:
+                    video.status = "waiting"
+                    db.add(video)
+                requeued += 1
+            else:
+                job.status = "failed"
+                job.error = INTERRUPTED_JOB_ERROR
+                job.updated_at = now
+                if video is not None:
+                    video.status = "failed"
+                    db.add(video)
+                failed += 1
+            db.add(job)
+        if stuck:
+            db.commit()
+    return RecoveryResult(requeued=requeued, failed=failed)
 
 
 def update_job_progress(
@@ -599,6 +644,7 @@ def run_worker_loop(
 ) -> int:
     """Poll the database queue one job at a time until stopped or `max_jobs` reached."""
     target = engine or init_db(get_engine())
+    recover_interrupted_jobs(target)
     processed = 0
     try:
         while stop_event is None or not stop_event.is_set():
@@ -635,6 +681,13 @@ def main() -> int:
     )
     args = parser.parse_args()
     engine = init_db(get_engine())
+    recovery = recover_interrupted_jobs(engine)
+    if recovery.requeued or recovery.failed:
+        print(
+            f"Recovered interrupted jobs: {recovery.requeued} requeued, "
+            f"{recovery.failed} marked failed.",
+            flush=True,
+        )
     if args.once:
         worked = run_once(engine)
         print("Processed 1 job." if worked else "Queue is empty.", flush=True)

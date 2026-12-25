@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.4 (Safe atomic files & retry skips finished stages) done
-- **Next step:** Milestone 7 — Step 7.5 (Startup recovery of interrupted jobs, max 3 attempts)
+- **Current step:** Milestone 7 — Step 7.5 (Startup recovery of interrupted jobs, max 3 attempts) done
+- **Next step:** Milestone 7 — Step 7.6 (`python -m app.cli create-user`, no public sign-up)
 
 ## Done
 
@@ -77,7 +77,8 @@
   - **7.1 Tables:** Added `backend/app/models.py` (all 8 spec tables: `users`, `sessions`, `uploads`, `videos`, `jobs`, `clips`, `youtube_accounts`, `posts` with `ON DELETE CASCADE` FKs) and `backend/app/db.py` (`data/app.db`, WAL mode, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `init_db()`, `get_db_session()`) + 2 tests in `backend/tests/test_db.py` (`b81acb9`).
   - **7.2 Queue:** Added `backend/app/worker.py` (separate CLI process `python -m app.worker`, single atomic `UPDATE ... RETURNING` `CLAIM_NEXT_JOB_SQL`, `claim_next_job()`, `mark_job_done()`, `mark_job_failed()`, `run_once()`, `run_worker_loop()`) + 3 tests in `backend/tests/test_worker.py` including a 4-thread concurrent race test (`5a17e36`).
   - **7.3 Stages:** Wired `process_video_job()` and `WorkerDeps` in `backend/app/worker.py` executing all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`) with debounced 0–100 progress persisted in SQLite, portable relative clip paths, clean `raw.mp4` deletion, and `video.status` transitions (`working`/`ready`/`failed`) + stage-order/progress test in `tests/test_worker.py` (`0e979ae`).
-  - **7.4 Safe files:** Confirmed all pipeline outputs write to `*.tmp.*` then rename atomically; added `_cleanup_stale_temp_files()` and artifact reuse across all 5 stages in `worker.py` (`work.mp4`/`preview.mp4`, `transcript.json`, DB `Clip` rows/`clips.json`, `clip.mp4`+`captions.srt`, `thumbnail.jpg`+`frame_1.jpg`) so retries skip finished stages + test in `tests/test_worker.py`.
+  - **7.4 Safe files:** Confirmed all pipeline outputs write to `*.tmp.*` then rename atomically; added `_cleanup_stale_temp_files()` and artifact reuse across all 5 stages in `worker.py` (`work.mp4`/`preview.mp4`, `transcript.json`, DB `Clip` rows/`clips.json`, `clip.mp4`+`captions.srt`, `thumbnail.jpg`+`frame_1.jpg`) so retries skip finished stages + test in `tests/test_worker.py` (`25d88f4`).
+  - **7.5 Recovery:** Added `MAX_JOB_ATTEMPTS = 3`, `INTERRUPTED_JOB_ERROR`, `RecoveryResult`, and `recover_interrupted_jobs()` in `worker.py` (requeues interrupted `running` jobs with `attempts < 3`, marks `>= 3` failed with a plain message and updates `video.status`). Wired into worker startup (`main()` and `run_worker_loop()`) + test in `tests/test_worker.py`.
 
 ## Known problems / open notes
 

@@ -14,9 +14,11 @@ from app.pipeline.transcribe import Sentence, TranscriptResult, Word
 from app.providers.llm_base import FakeClipProvider
 from app.worker import (
     CLAIM_NEXT_JOB_SQL,
+    INTERRUPTED_JOB_ERROR,
     PIPELINE_STAGES,
     WorkerDeps,
     claim_next_job,
+    recover_interrupted_jobs,
     run_once,
     run_worker_loop,
 )
@@ -385,5 +387,47 @@ def test_retry_cleans_stale_temp_files_and_skips_finished_stages(tmp_path: Path)
         with DBSession(engine) as db:
             done_job = db.get(Job, job_id)
             assert done_job is not None and done_job.status == "done" and done_job.progress == 100
+    finally:
+        engine.dispose()
+
+
+def test_recover_interrupted_jobs_requeues_under_3_and_fails_at_3(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.db"
+    engine = create_db_engine(db_path)
+    try:
+        init_db(engine)
+        with DBSession(engine) as db:
+            user = User(username="rec_user", password_hash="hashed")
+            db.add(user)
+            db.flush()
+            v1 = Video(user_id=user.id, source_type="upload", title="V1", status="working", rights_confirmed=True)
+            v2 = Video(user_id=user.id, source_type="upload", title="V2", status="working", rights_confirmed=True)
+            v3 = Video(user_id=user.id, source_type="upload", title="V3", status="working", rights_confirmed=True)
+            db.add_all([v1, v2, v3])
+            db.flush()
+            j1 = Job(video_id=v1.id, type="process_video", status="running", attempts=1)
+            j2 = Job(video_id=v2.id, type="process_video", status="running", attempts=2)
+            j3 = Job(video_id=v3.id, type="process_video", status="running", attempts=3)
+            db.add_all([j1, j2, j3])
+            db.commit()
+            ids = (v1.id, v2.id, v3.id, j1.id, j2.id, j3.id)
+
+        result = recover_interrupted_jobs(engine)
+        assert result.requeued == 2
+        assert result.failed == 1
+
+        with DBSession(engine) as db:
+            v1_r, v2_r, v3_r = db.get(Video, ids[0]), db.get(Video, ids[1]), db.get(Video, ids[2])
+            j1_r, j2_r, j3_r = db.get(Job, ids[3]), db.get(Job, ids[4]), db.get(Job, ids[5])
+            assert j1_r is not None and j1_r.status == "queued" and j1_r.attempts == 1
+            assert j2_r is not None and j2_r.status == "queued" and j2_r.attempts == 2
+            assert j3_r is not None and j3_r.status == "failed" and j3_r.error == INTERRUPTED_JOB_ERROR
+            assert v1_r is not None and v1_r.status == "waiting"
+            assert v2_r is not None and v2_r.status == "waiting"
+            assert v3_r is not None and v3_r.status == "failed"
+
+        # Running recovery again does nothing once jobs are no longer `running`.
+        second = recover_interrupted_jobs(engine)
+        assert second.requeued == 0 and second.failed == 0
     finally:
         engine.dispose()
