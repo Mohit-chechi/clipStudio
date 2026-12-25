@@ -1,8 +1,70 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+
+from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
 
 app = FastAPI(title="ClipStudio API")
+
+
+def error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    *,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    """Return the fixed guide error envelope: `{\"error\": {\"code\", \"message\"}}`."""
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": {"code": code, "message": message}},
+        headers=headers,
+    )
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(_request: Request, exc: HTTPException) -> JSONResponse:
+    detail = exc.detail
+    if (
+        isinstance(detail, dict)
+        and isinstance(detail.get("error"), dict)
+        and "code" in detail["error"]
+        and "message" in detail["error"]
+    ):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=detail,
+            headers=dict(exc.headers) if exc.headers else None,
+        )
+    message = detail if isinstance(detail, str) else "Something went wrong. Please try again."
+    return error_response(
+        exc.status_code,
+        f"http_{exc.status_code}",
+        message,
+        headers=dict(exc.headers) if exc.headers else None,
+    )
+
+
+@app.middleware("http")
+async def require_csrf_header(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Require a custom header on every state-changing `/api/` request."""
+    if (
+        request.url.path.startswith("/api/")
+        and request.method in MUTATING_METHODS
+        and not request.headers.get(CSRF_HEADER_NAME, "").strip()
+    ):
+        return error_response(
+            403,
+            "csrf_header_missing",
+            "Request blocked for safety. Reload the page and try again.",
+        )
+    return await call_next(request)
 
 
 @app.get("/api/health")

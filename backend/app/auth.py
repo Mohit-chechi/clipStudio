@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import secrets
+import threading
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from argon2 import PasswordHasher
@@ -21,7 +25,81 @@ USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 MIN_PASSWORD_LEN = 8
 SESSION_COOKIE_NAME = "clipstudio_session"
 SESSION_TTL_DAYS = 14
+CSRF_HEADER_NAME = "X-ClipStudio-Request"
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCKOUT_SECONDS = 60.0
 _PASSWORD_HASHER = PasswordHasher()
+
+
+@dataclass
+class _FailureState:
+    count: int = 0
+    locked_until: float = 0.0
+
+
+class LoginRateLimiter:
+    """Blocks login for `lockout_seconds` after `max_failures` consecutive bad tries."""
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = LOGIN_MAX_FAILURES,
+        lockout_seconds: float = LOGIN_LOCKOUT_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max_failures = max_failures
+        self._lockout_seconds = lockout_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._states: dict[str, _FailureState] = {}
+
+    def retry_after_seconds(self, key: str) -> int:
+        now = self._clock()
+        with self._lock:
+            state = self._states.get(key)
+            if state is None:
+                return 0
+            if state.locked_until > now:
+                return max(1, math.ceil(state.locked_until - now))
+            if state.locked_until > 0.0:
+                self._states.pop(key, None)
+            return 0
+
+    def is_blocked(self, key: str) -> bool:
+        return self.retry_after_seconds(key) > 0
+
+    def record_failure(self, key: str) -> int:
+        """Record a failed attempt; return lockout seconds if now blocked, else 0."""
+        now = self._clock()
+        with self._lock:
+            state = self._states.get(key)
+            if state is None or (0.0 < state.locked_until <= now):
+                state = _FailureState()
+                self._states[key] = state
+            state.count += 1
+            if state.count >= self._max_failures:
+                state.locked_until = now + self._lockout_seconds
+                return max(1, math.ceil(self._lockout_seconds))
+            return 0
+
+    def record_success(self, key: str) -> None:
+        with self._lock:
+            self._states.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._states.clear()
+
+
+login_rate_limiter = LoginRateLimiter()
+
+
+def get_client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
 
 
 class AuthError(RuntimeError):

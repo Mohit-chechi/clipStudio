@@ -7,8 +7,10 @@ from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 from app.auth import (
+    CSRF_HEADER_NAME,
     SESSION_COOKIE_NAME,
     AuthError,
+    LoginRateLimiter,
     authenticate_user,
     create_session,
     create_user,
@@ -52,9 +54,61 @@ def test_create_user_normalizes_validates_and_never_stores_plaintext(tmp_path: P
 
 def test_no_public_signup_endpoint_exists() -> None:
     client = TestClient(app)
+    headers = {CSRF_HEADER_NAME: "1"}
     for path in ("/api/signup", "/api/register", "/api/users"):
-        resp = client.post(path, json={"username": "evil", "password": "password123"})
+        resp = client.post(
+            path,
+            json={"username": "evil", "password": "password123"},
+            headers=headers,
+        )
         assert resp.status_code in (404, 405), f"unexpected public signup route: {path}"
+
+
+def test_csrf_header_required_on_mutating_api_requests() -> None:
+    client = TestClient(app)
+    # GET requests do not need the custom header.
+    assert client.get("/api/health").status_code == 200
+
+    # Any mutating /api/ call without X-ClipStudio-Request is blocked with 403.
+    for method in ("post", "put", "patch", "delete"):
+        resp = getattr(client, method)("/api/anything")
+        assert resp.status_code == 403
+        body = resp.json()
+        assert body["error"]["code"] == "csrf_header_missing"
+
+    # With the header, middleware lets it proceed (404/405 for unknown route).
+    resp_ok = client.post("/api/anything", headers={CSRF_HEADER_NAME: "1"})
+    assert resp_ok.status_code != 403
+
+
+def test_login_rate_limiter_blocks_for_one_minute_after_5_failures() -> None:
+    now = [100.0]
+    limiter = LoginRateLimiter(clock=lambda: now[0])
+    key = "127.0.0.1:alice"
+
+    for attempt in range(1, 5):
+        assert limiter.record_failure(key) == 0, f"should not block on attempt {attempt}"
+        assert limiter.is_blocked(key) is False
+
+    # 5th failure triggers a 60-second lockout.
+    assert limiter.record_failure(key) == 60
+    assert limiter.is_blocked(key) is True
+    assert limiter.retry_after_seconds(key) == 60
+
+    # After 59 seconds, still blocked; after 60 seconds, unblocked cleanly.
+    now[0] += 59.0
+    assert limiter.is_blocked(key) is True
+    assert limiter.retry_after_seconds(key) == 1
+    now[0] += 1.0
+    assert limiter.is_blocked(key) is False
+
+    # Successful login clears earlier failures.
+    limiter.record_failure(key)
+    limiter.record_failure(key)
+    limiter.record_success(key)
+    for _ in range(4):
+        assert limiter.record_failure(key) == 0
+    assert limiter.is_blocked(key) is False
 
 
 def test_session_lifecycle_expiry_and_cookie_flags(tmp_path: Path) -> None:
