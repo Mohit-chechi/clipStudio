@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from app.pipeline.transcribe import Sentence, Word
 
@@ -8,6 +9,22 @@ CHUNK_SECONDS = 12 * 60.0  # 12 minutes
 CHUNK_OVERLAP_SECONDS = 60.0  # 1 minute
 LEAD_IN_SECONDS = 0.15
 TAIL_OUT_SECONDS = 0.30
+MAX_OVERLAP_RATIO = 0.30
+
+
+@dataclass(frozen=True)
+class ClipCandidate:
+    start: float
+    end: float
+    headline: str
+    reason: str
+    description: str
+    hashtags: list[str]
+    hook: int
+    engagement: int
+    start_sentence: int
+    end_sentence: int
+    score: float = 0.0
 
 
 def chunk_sentences(
@@ -98,3 +115,53 @@ def sentences_to_time_range(
 
     end = max(start, end)
     return round(start, 3), round(end, 3)
+
+
+def overlap_ratio(
+    a_start: float,
+    a_end: float,
+    b_start: float,
+    b_end: float,
+) -> float:
+    """Overlap duration divided by the shorter clip's duration (0.0 to 1.0)."""
+    inter = max(0.0, min(a_end, b_end) - max(a_start, b_start))
+    if inter <= 0.0:
+        return 0.0
+    shorter = min(a_end - a_start, b_end - b_start)
+    if shorter <= 0.0:
+        return 1.0
+    return inter / shorter
+
+
+def filter_bad_clips(
+    candidates: Sequence[ClipCandidate],
+    length: tuple[int, int],
+    *,
+    max_overlap: float = MAX_OVERLAP_RATIO,
+) -> list[ClipCandidate]:
+    """Drop clips outside `length` or overlapping a higher-scored clip by more than 30%."""
+    min_len, max_len = length
+    in_range = [
+        c
+        for c in candidates
+        if min_len <= round(c.end - c.start, 6) <= max_len
+    ]
+    ranked = sorted(
+        in_range,
+        key=lambda c: (-c.score, -c.hook, c.start),
+    )
+
+    kept: list[ClipCandidate] = []
+    for candidate in ranked:
+        overlaps = any(
+            round(
+                overlap_ratio(candidate.start, candidate.end, k.start, k.end),
+                6,
+            )
+            > max_overlap
+            for k in kept
+        )
+        if not overlaps:
+            kept.append(candidate)
+
+    return kept

@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from app.pipeline.select import chunk_sentences, sentences_to_time_range
+from app.pipeline.select import (
+    ClipCandidate,
+    chunk_sentences,
+    filter_bad_clips,
+    overlap_ratio,
+    sentences_to_time_range,
+)
 from app.pipeline.transcribe import Sentence, Word
 
 
@@ -113,3 +119,48 @@ def test_sentences_to_time_range_pads_and_avoids_neighbours() -> None:
         sentences_to_time_range(2, 1, sents, words)
     with pytest.raises(ValueError):
         sentences_to_time_range(0, 99, sents, words)
+
+
+def _cand(start: float, end: float, score: float, label: str = "c") -> ClipCandidate:
+    return ClipCandidate(
+        start=start,
+        end=end,
+        headline=label,
+        reason="Good moment.",
+        description="Desc.",
+        hashtags=["#a", "#b", "#c"],
+        hook=int(score),
+        engagement=int(score),
+        start_sentence=0,
+        end_sentence=1,
+        score=score,
+    )
+
+
+def test_filter_bad_clips_removes_wrong_lengths_and_overlaps() -> None:
+    assert overlap_ratio(0, 30, 21, 51) == pytest.approx(0.3)
+
+    candidates = [
+        _cand(0, 19.9, 99, "too_short"),
+        _cand(0, 60.1, 98, "too_long"),
+        _cand(0, 30, 80, "best"),
+        _cand(15, 45, 70, "overlap_50pct_drop"),
+        _cand(21, 51, 60, "overlap_30pct_keep"),
+        _cand(100, 160, 75, "exact_max_keep"),
+        _cand(110, 140, 65, "subclip_inside_better_drop"),
+        _cand(200, 230, 50, "exact_min_keep"),
+    ]
+
+    kept = filter_bad_clips(candidates, length=(30, 60))
+    assert [c.headline for c in kept] == [
+        "best",
+        "exact_max_keep",
+        "overlap_30pct_keep",
+        "exact_min_keep",
+    ]
+
+    # 31% overlap is dropped
+    slightly_over = [_cand(0, 100, 90, "winner"), _cand(69, 169, 80, "overlap_31pct")]
+    assert [c.headline for c in filter_bad_clips(slightly_over, length=(30, 100))] == [
+        "winner"
+    ]

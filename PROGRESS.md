@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 4 — Step 4.6 (Sentence numbers -> word-safe timestamps) done
-- **Next step:** Milestone 4 — Step 4.7 (Remove wrong-length clips & >30% overlaps)
+- **Current step:** Milestone 4 — Step 4.7 (Remove wrong-length & >30% overlapping clips) done
+- **Next step:** Milestone 4 — Step 4.8 (Score pacing & Clip potential, save `clips.json`)
 
 ## Done
 
@@ -47,7 +47,8 @@
   - **4.3 Structured answer:** Installed `google-genai` (`3.12.0`, locked in `uv.lock`). Added `ClipProposalList` in `llm_base.py` and implemented `GeminiClipProvider.generate_structured()` using `response_mime_type="application/json"` and `response_schema=ClipProposalList` with the model from `.env`. Unit tests pass with fake client; live check pending user's `GEMINI_API_KEY` and `GEMINI_MODEL` in `M:\clipstudio\.env` (`1a6ee98`).
   - **4.4 Selection prompt:** Added shared `PROMPT_TEMPLATE` and `build_selection_prompt()` (exact guide wording) in `llm_base.py`, wired `GeminiClipProvider.propose_clips()` to use it, and added prompt format tests in `test_providers.py` (`2bbe0fb`).
   - **4.5 Check the answer:** Added `is_rate_limit_error()`, `parse_and_validate_proposals()` (Pydantic + sentence ID existence & order check), and `call_with_retries()` (1 retry with error message on bad JSON/IDs; exponential backoff up to 5 tries on 429) in `llm_base.py`. Wired `GeminiClipProvider` to use it and added retry/backoff tests in `test_providers.py` (`6f7bc1d`).
-  - **4.6 Turn numbers into times:** Added `LEAD_IN_SECONDS (0.15)`, `TAIL_OUT_SECONDS (0.30)`, and `sentences_to_time_range()` in `backend/app/pipeline/select.py` (never clips into neighbouring words or past `0.0` / `video_duration`) with boundary tests in `test_select.py`.
+  - **4.6 Turn numbers into times:** Added `LEAD_IN_SECONDS (0.15)`, `TAIL_OUT_SECONDS (0.30)`, and `sentences_to_time_range()` in `backend/app/pipeline/select.py` (never clips into neighbouring words or past `0.0` / `video_duration`) with boundary tests in `test_select.py` (`606e5a3`).
+  - **4.7 Remove bad ones:** Added `ClipCandidate`, `MAX_OVERLAP_RATIO (0.30)`, `overlap_ratio()`, and `filter_bad_clips()` (drops out-of-range lengths and clips overlapping a higher-scored clip by `> 30%`, keeping exact `30%`) with boundary tests in `test_select.py`.
 
 ## Known problems / open notes
 
