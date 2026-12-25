@@ -33,6 +33,7 @@ class Sentence:
 
 SENTENCE_PAUSE_SECONDS = 0.8
 MAX_SENTENCE_WORDS = 40
+MIN_TRANSCRIPT_WORDS = 50
 _SENTENCE_END_CHARS = (".", "?", "!")
 
 
@@ -256,3 +257,16 @@ def build_sentences(words: list[Word]) -> list[Sentence]:
 
     _flush()
     return sentences
+
+
+def ensure_enough_speech(
+    words: list[Word],
+    *,
+    min_words: int = MIN_TRANSCRIPT_WORDS,
+) -> None:
+    """Stop with a clear message when a video has fewer than 50 spoken words."""
+    if len(words) < min_words:
+        raise TranscribeError(
+            "too_little_speech",
+            "This video has too little speech to make clips.",
+        )

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 3 — Step 3.6 (Build sentences) done
-- **Next step:** Milestone 3 — Step 3.7 (Guard: fewer than 50 words -> plain-English error)
+- **Current step:** Milestone 3 — Step 3.7 (50-word speech guard) done
+- **Next step:** Milestone 3 — Step 3.8 (Release model memory & wrap `transcribe_video()`)
 
 ## Done
 
@@ -38,7 +38,8 @@
   - **3.3 Smoke test (CPU `int8`):** Confirmed `cuda_device_count: 0` (no NVIDIA GPU). Downloaded `small.en` into `M:\clipstudio\data\models\whisper` (one-time load+download 102.89s) and transcribed first 10s of `Me at the zoo` in `5.49s` (~1.8x realtime) with 24 word timestamps (`bb01f9c`).
   - **3.4 Full transcript:** Added `Word`, `WHISPER_CACHE_DIR`, and streaming `transcribe_audio()` (`language="en"`, `word_timestamps=True`, `vad_filter=True`, monotonic word times, segment-by-segment progress callback) in `backend/app/pipeline/transcribe.py` + 2 unit tests in `backend/tests/test_transcribe.py` + live full transcription of `Me at the zoo` (`f82b2f3`).
   - **3.5 Save `transcript.json`:** Added atomic `save_transcript()` and `load_transcript()` in `backend/app/pipeline/transcribe.py`, round-trip test in `backend/tests/test_transcribe.py`, and saved real `transcript.json` for `927546a61c48681f82bed37587fb1f62` (`9e5d1a7`).
-  - **3.6 Build sentences:** Added `Sentence` (`id, start, end, text, start_word_i, end_word_i`) and `build_sentences()` (splits on `.`/`?`/`!`, pause `> 0.8 s`, or 40 words) with boundary tests in `backend/tests/test_transcribe.py` + verified on real `Me at the zoo` transcript.
+  - **3.6 Build sentences:** Added `Sentence` (`id, start, end, text, start_word_i, end_word_i`) and `build_sentences()` (splits on `.`/`?`/`!`, pause `> 0.8 s`, or 40 words) with boundary tests in `backend/tests/test_transcribe.py` + verified on real `Me at the zoo` transcript (`ed74c68`).
+  - **3.7 Guard:** Added `MIN_TRANSCRIPT_WORDS = 50` and `ensure_enough_speech()` raising `"This video has too little speech to make clips."` when fewer than 50 words, with tests + live check on the 37-word `Me at the zoo` transcript.
 
 ## Known problems / open notes
 

@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 
 from app.pipeline.transcribe import (
+    MIN_TRANSCRIPT_WORDS,
     TranscribeError,
     Word,
     build_sentences,
+    ensure_enough_speech,
     extract_audio,
     load_transcript,
     save_transcript,
@@ -221,3 +223,22 @@ def test_build_sentences_splits_on_punctuation_pause_and_40_words() -> None:
     assert len(long_sents) == 2
     assert long_sents[0].end_word_i - long_sents[0].start_word_i + 1 == 40
     assert long_sents[1].end_word_i - long_sents[1].start_word_i + 1 == 5
+
+
+def test_ensure_enough_speech_requires_at_least_50_words() -> None:
+    def _make_words(count: int) -> list[Word]:
+        return [
+            Word(i=idx, start=idx * 0.3, end=idx * 0.3 + 0.2, text="hi", probability=1.0)
+            for idx in range(count)
+        ]
+
+    for count in (0, MIN_TRANSCRIPT_WORDS - 1):
+        with pytest.raises(TranscribeError) as exc_info:
+            ensure_enough_speech(_make_words(count))
+        assert exc_info.value.code == "too_little_speech"
+        assert (
+            exc_info.value.message
+            == "This video has too little speech to make clips."
+        )
+
+    ensure_enough_speech(_make_words(MIN_TRANSCRIPT_WORDS))
