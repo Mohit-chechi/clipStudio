@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Backend **COMPLETE** through Milestone 14 backend ops (`POST /api/password`, `cleanup-sources`, `backup-db`, SPA fallback, `start.ps1`, periodic post status check)
-- **Next step:** Pending live `.env` checks (Milestone 6 Quality Gate + live Gemini/Ollama + live YouTube OAuth/upload), then full **frontend redesign** from scratch (Milestones 8–14 UI)
+- **Current step:** Backend **COMPLETE** + `README.md` added (live `uvicorn` smoke check passed) — paused waiting for user choice (`.env` live test vs frontend redesign)
+- **Next step:** User fills in `M:\clipstudio\.env` for live AI/YouTube verification and/or gives visual direction for the fresh frontend redesign
 
 ## Done
 
@@ -94,7 +94,8 @@
   - **13.3/13.4/13.7 Resumable upload & guards:** Added `start_resumable_upload()` (`privacyStatus="private"`, UTC `publishAt`) and `upload_file_resumable()` (8 MB chunks, HTTP 308 resume) to `providers/youtube.py`. Wired `_ensure_valid_access_token()` and `publish_post_job()` in `worker.py` (saves `upload_url` & `youtube_id`, refuses duplicate upload when `youtube_id` exists, sets `Reconnect YouTube` on `invalid_grant`) + tests in `tests/test_youtube_upload.py` (`75bad07`).
   - **13.5/13.6 Update/cancel & check results:** Added `update_scheduled_video()` (`videos.update`, omits `publishAt` when cancelled so YouTube leaves the video private) and `get_video_status()` in `providers/youtube.py`, wired `PATCH /api/posts/{id}` + `POST /api/posts/{id}/publish` (blocks re-uploading when `youtube_id` exists) in `api/posts.py`, and added `check_scheduled_posts()` in `worker.py` + tests in `tests/test_youtube_upload.py` (`8525edb`).
 - **Milestone 14 backend ops**
-  - **14.1/14.2/14.7 Ops & SPA serving:** Added `backend/app/ops.py` (`cleanup_old_sources()` deleting only `source.*` older than N days inside valid 32-hex video folders; WAL-safe online `backup_database()` via `sqlite3.Connection.backup()`), `POST /api/password` (verifies current password, updates Argon2id hash, revokes other sessions), CLI commands `cleanup-sources` & `backup-db`, FastAPI SPA fallback (never hijacks `/api/` or `/data/`), periodic `check_scheduled_posts()` inside `run_worker_loop()`, and `start.ps1` (refreshes `PATH`, binds `127.0.0.1:8000`) + tests in `backend/tests/test_ops.py`.
+  - **14.1/14.2/14.7 Ops & SPA serving:** Added `backend/app/ops.py` (`cleanup_old_sources()` deleting only `source.*` older than N days inside valid 32-hex video folders; WAL-safe online `backup_database()` via `sqlite3.Connection.backup()`), `POST /api/password` (verifies current password, updates Argon2id hash, revokes other sessions), CLI commands `cleanup-sources` & `backup-db`, FastAPI SPA fallback (never hijacks `/api/` or `/data/`), periodic `check_scheduled_posts()` inside `run_worker_loop()`, and `start.ps1` (refreshes `PATH`, binds `127.0.0.1:8000`) + tests in `backend/tests/test_ops.py` (`fa9d1a4`).
+  - **README & live ASGI smoke check:** Added `M:\clipstudio\README.md` (architecture diagram, setup, run commands, Tailscale, limits, privacy, security, college evaluation guide, credits) and verified a real `uvicorn` server on `127.0.0.1:8000` serves `/api/health` (200), blocks `/api/me` (401), and blocks CSRF-less `/api/login` (403).
 
 ## Known problems / open notes
 
