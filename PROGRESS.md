@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 6 — Step 6.7 (Plain SRT subtitle file) done
-- **Next step:** Milestone 6 — Step 6.8 (Thumbnails: sample sharp frames with large face, keep 3, add 2-colour headline with Pillow at 1080×1920)
+- **Current step:** Milestone 6 — Step 6.8 (Thumbnails: 3 best sharp+face frames & 1080×1920 two-colour Pillow render) done
+- **Next step:** Milestone 6 — Step 6.9 (One CLI command: `python -m app.cli run <file or link>`)
 
 ## Done
 
@@ -70,7 +70,8 @@
   - **6.4 Three styles:** Added `CaptionStyle`, `CaptionStyleSpec`, and `CAPTION_STYLES` (`bold_pop`, `boxed`, `clean`) with exact ASS BGR colours and matching TTF font names from Step 6.1 + unit test in `test_captions.py` (`4c150db`).
   - **6.5 Safe area & headline:** Added `CaptionPosition` (`lower` at `Alignment=2, MarginV=420`, `middle` at `Alignment=5, MarginV=0`, `90 px` side margins), `wrap_headline()` (escapes ASS chars and wraps/clamps to at most 2 lines), and optional `Headline` style (`Alignment=8`, `MarginV=220`, `Montserrat ExtraBold` 58) spanning the clip in `build_ass_content()` / `write_ass_captions()` + tests in `test_captions.py` (`6fbc617`).
   - **6.6 Burn in:** Added `ASSETS_FONTS_DIR`, `_escape_ffmpeg_filter_value()`, `_rel_or_abs_posix()`, and `burn_in_captions()` in `render.py` (runs FFmpeg with `cwd=clip_dir`, relative ASS/font paths on the same drive, temporary relative font staging folder when cross-drive on Windows, copies AAC audio, atomic rename, `shell=False`) + 2 tests in `test_render.py`. Rendered all 3 styles on real `Me at the zoo` clip and saved 3 still frames per style (9 PNGs) for visual inspection (`66ecd33`).
-  - **6.7 SRT:** Added `format_srt_time()`, `build_srt_content()`, and atomic UTF-8 `write_srt_captions()` in `captions.py` (reuses `group_caption_words()`, times start at 0, comma decimals `HH:MM:SS,mmm`, plain text without ASS tags) + test in `test_captions.py`. Wrote real `clip.srt` alongside the Step 6.6 sample clip.
+  - **6.7 SRT:** Added `format_srt_time()`, `build_srt_content()`, and atomic UTF-8 `write_srt_captions()` in `captions.py` (reuses `group_caption_words()`, times start at 0, comma decimals `HH:MM:SS,mmm`, plain text without ASS tags) + test in `test_captions.py`. Wrote real `clip.srt` alongside the Step 6.6 sample clip (`a509ecd`).
+  - **6.8 Thumbnails:** Installed `pillow` (`13.0.0`, locked in `uv.lock`). Added `backend/app/pipeline/thumbnail.py` (`compute_sharpness`, `score_frame_candidate`, `select_best_frames` using Laplacian variance + YuNet face ratio keeping 3 distinct JPEGs, and `render_thumbnail` rendering `1080×1920` two-colour headlines with `Montserrat-ExtraBold.ttf`, safe margins, auto-fit font sizing, and dark readability scrim) + 3 tests in `backend/tests/test_thumbnail.py`. Generated and inspected real 3 candidate frames + final thumbnail from `Me at the zoo`.
 
 ## Known problems / open notes
 
