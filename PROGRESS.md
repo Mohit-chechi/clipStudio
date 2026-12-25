@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.8 (Smooth crop trajectory) done
-- **Next step:** Milestone 5 — Step 5.9 (Render face-tracked clip via OpenCV -> FFmpeg pipe + audio from `work.mp4`)
+- **Current step:** Milestone 5 — Step 5.9 (OpenCV -> FFmpeg face-tracked vertical render) done
+- **Next step:** Milestone 5 — Step 5.10 (Debug video showing face box and crop box)
 
 ## Done
 
@@ -59,7 +59,8 @@
   - **5.5 Shots:** Installed `scenedetect` (`0.7.4`, locked in `uv.lock`). Added `Shot` and `detect_shots()` (`ContentDetector`, `start_in_scene=True`, single-shot fallback) in `backend/app/pipeline/crop.py` and real hard-cut + single-shot tests in `backend/tests/test_crop.py` (`b3fd8e4`, `956e5e8`).
   - **5.6 Find faces:** Added `FaceBox`, `FaceSample`, `pick_main_face()` (2× area rule), and `detect_faces_in_video()` (every 6th frame, `cap.grab()` skip, confidence >= 0.7, rescales coords when downscaled to <=640px wide) + unit tests + live run on `Me at the zoo` (`954ef6f`).
   - **5.7 Choose per shot:** Added `ShotPlan`, `MIN_FACE_RATIO_FOR_CROP (0.70)`, and `choose_shot_layouts()` (`crop` when main face in >=70% of checks, else `blur`) + boundary tests in `test_crop.py` (`7d1077b`).
-  - **5.8 Smooth:** Added `FrameCrop`, `compute_vertical_crop_size()`, `_interpolate_target_x()`, and `smooth_crop_path()` (5% deadband, 20% lerp/frame, 15% crop width/s cap, immediate jump only at scene cuts) + unit test in `test_crop.py`.
+  - **5.8 Smooth:** Added `FrameCrop`, `compute_vertical_crop_size()`, `_interpolate_target_x()`, and `smooth_crop_path()` (5% deadband, 20% lerp/frame, 15% crop width/s cap, immediate jump only at scene cuts) + unit test in `test_crop.py` (`b18e954`).
+  - **5.9 Render:** Added `compose_blur_frame()`, `compose_crop_frame()`, `_plan_clip_crops()`, and `render_tracked_vertical()` (pipes 1080×1920 BGR24 frames into FFmpeg with synced audio from `work.mp4`, temp stderr file to avoid deadlocks, atomic rename, `shell=False`) + real FFmpeg test + live render on `Me at the zoo`.
 
 ## Known problems / open notes
 

@@ -1,9 +1,25 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
+
+import cv2
+import numpy as np
+
+from app.pipeline.crop import (
+    FrameCrop,
+    Shot,
+    choose_shot_layouts,
+    detect_faces_in_video,
+    detect_shots,
+    smooth_crop_path,
+)
+
+OUT_W = 1080
+OUT_H = 1920
 
 BLURRED_VERTICAL_FILTER = (
     "[0:v]split[a][b];"
@@ -214,5 +230,226 @@ def render_blurred_vertical(
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
+
+    return output_path
+
+
+def compose_blur_frame(
+    frame: np.ndarray,
+    out_w: int = OUT_W,
+    out_h: int = OUT_H,
+) -> np.ndarray:
+    """Place the full frame centered over a softly blurred vertical copy."""
+    src_h, src_w = frame.shape[:2]
+
+    # Fill background (cover) and blur at small size first for fast CPU rendering.
+    bg_scale = max(out_w / src_w, out_h / src_h)
+    bg_w = max(out_w, round(src_w * bg_scale))
+    bg_h = max(out_h, round(src_h * bg_scale))
+    bg_big = cv2.resize(frame, (bg_w, bg_h), interpolation=cv2.INTER_LINEAR)
+    bx = (bg_w - out_w) // 2
+    by = (bg_h - out_h) // 2
+    bg_crop = bg_big[by : by + out_h, bx : bx + out_w]
+    bg_small = cv2.resize(bg_crop, (out_w // 6, out_h // 6), interpolation=cv2.INTER_AREA)
+    bg_blur = cv2.GaussianBlur(bg_small, (0, 0), sigmaX=4.0)
+    canvas = cv2.resize(bg_blur, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+
+    # Fit foreground (contain) and center it on top.
+    fg_scale = min(out_w / src_w, out_h / src_h)
+    fg_w = max(1, min(out_w, round(src_w * fg_scale)))
+    fg_h = max(1, min(out_h, round(src_h * fg_scale)))
+    interp = cv2.INTER_AREA if fg_scale < 1.0 else cv2.INTER_CUBIC
+    fg = cv2.resize(frame, (fg_w, fg_h), interpolation=interp)
+    fx = (out_w - fg_w) // 2
+    fy = (out_h - fg_h) // 2
+    canvas[fy : fy + fg_h, fx : fx + fg_w] = fg
+    return canvas
+
+
+def compose_crop_frame(
+    frame: np.ndarray,
+    fc: FrameCrop,
+    out_w: int = OUT_W,
+    out_h: int = OUT_H,
+) -> np.ndarray:
+    """Crop the frame to `fc` and resize to `(out_w, out_h)`."""
+    src_h, src_w = frame.shape[:2]
+    x0 = max(0, min(src_w - 1, fc.x))
+    y0 = max(0, min(src_h - 1, fc.y))
+    x1 = max(x0 + 1, min(src_w, x0 + fc.w))
+    y1 = max(y0 + 1, min(src_h, y0 + fc.h))
+    cropped = frame[y0:y1, x0:x1]
+    interp = cv2.INTER_AREA if (x1 - x0) > out_w else cv2.INTER_CUBIC
+    return cv2.resize(cropped, (out_w, out_h), interpolation=interp)
+
+
+def _plan_clip_crops(
+    work_path: Path,
+    start_frame: int,
+    end_frame: int,
+    fps: float,
+) -> list[FrameCrop]:
+    start_t = start_frame / fps
+    end_t = end_frame / fps
+    raw_shots = detect_shots(work_path, start_time=start_t, end_time=end_t)
+    # Clamp shots cleanly to [start_frame, end_frame) and shift to 0-based clip offset.
+    shots: list[Shot] = []
+    for s in raw_shots:
+        sf = max(start_frame, s.start_frame)
+        ef = min(end_frame, s.end_frame)
+        if ef > sf:
+            shots.append(
+                Shot(
+                    start_frame=sf,
+                    end_frame=ef,
+                    start_time=round(sf / fps, 3),
+                    end_time=round(ef / fps, 3),
+                )
+            )
+    if not shots:
+        shots = [Shot(start_frame, end_frame, start_t, end_t)]
+
+    samples, frame_w, frame_h = detect_faces_in_video(
+        work_path,
+        start_frame=start_frame,
+        end_frame=end_frame,
+    )
+    plans = choose_shot_layouts(shots, samples)
+    return smooth_crop_path(plans, frame_w, frame_h, fps=fps)
+
+
+def render_tracked_vertical(
+    work_path: Path,
+    start: float,
+    end: float,
+    output_path: Path,
+    *,
+    crop_path: Sequence[FrameCrop] | None = None,
+    frame_renderer: Callable[[np.ndarray, FrameCrop], np.ndarray] | None = None,
+    encoder: str | None = None,
+) -> Path:
+    """Read frames with OpenCV, crop/blur to 1080x1920, pipe to FFmpeg, add `work.mp4` audio."""
+    if not work_path.exists() or not work_path.is_file():
+        raise RenderError("video_missing", "Working video file was not found.")
+    if start < 0 or end <= start:
+        raise RenderError("invalid_range", "Clip start and end times are not valid.")
+
+    duration = end - start
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+
+    cap = cv2.VideoCapture(str(work_path))
+    if not cap.isOpened():
+        raise RenderError("video_unreadable", "Could not open working video.")
+
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        start_frame = max(0, round(start * fps))
+        end_frame = min(total_frames, start_frame + max(1, round(duration * fps)))
+        if end_frame <= start_frame:
+            raise RenderError("invalid_range", "Clip range is outside the video.")
+
+        crops = (
+            list(crop_path)
+            if crop_path is not None
+            else _plan_clip_crops(work_path, start_frame, end_frame, fps)
+        )
+        crop_by_frame = {c.frame_idx: c for c in crops}
+        # Support 0-based crop paths passed directly in tests or callers.
+        zero_based = bool(crops) and crops[0].frame_idx == 0 and start_frame > 0
+
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "bgr24",
+            "-s",
+            f"{OUT_W}x{OUT_H}",
+            "-r",
+            f"{fps:.6f}",
+            "-i",
+            "pipe:0",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{duration:.3f}",
+            "-i",
+            str(work_path),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-fps_mode",
+            "cfr",
+            "-r",
+            "30",
+            *video_encode_args(encoder),
+            *audio_encode_args(),
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(tmp_path),
+        ]
+
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+        with tempfile.TemporaryFile() as stderr_file:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_file,
+                shell=False,
+            )
+            try:
+                assert proc.stdin is not None
+                for offset in range(end_frame - start_frame):
+                    ok, frame = cap.read()
+                    if not ok:
+                        break
+                    key = offset if zero_based else (start_frame + offset)
+                    fc = crop_by_frame.get(key)
+                    if fc is None:
+                        fc = FrameCrop(
+                            frame_idx=key,
+                            layout="blur",
+                            x=0,
+                            y=0,
+                            w=frame.shape[1],
+                            h=frame.shape[0],
+                        )
+                    if frame_renderer is not None:
+                        out_frame = frame_renderer(frame, fc)
+                    elif fc.layout == "crop":
+                        out_frame = compose_crop_frame(frame, fc)
+                    else:
+                        out_frame = compose_blur_frame(frame)
+                    proc.stdin.write(out_frame.tobytes())
+                proc.stdin.close()
+                returncode = proc.wait()
+            except BrokenPipeError:
+                returncode = proc.wait()
+            except Exception:
+                proc.kill()
+                proc.wait()
+                raise
+
+            if returncode != 0:
+                raise RenderError(
+                    "render_failed",
+                    "Could not render the face-tracked clip.",
+                )
+
+        tmp_path.replace(output_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        cap.release()
 
     return output_path

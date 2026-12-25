@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from app.pipeline.crop import FrameCrop
 from app.pipeline.ingest import probe_media
 from app.pipeline.render import (
     RenderError,
@@ -13,6 +14,7 @@ from app.pipeline.render import (
     cut_clip,
     detect_video_encoder,
     render_blurred_vertical,
+    render_tracked_vertical,
     video_encode_args,
 )
 
@@ -124,3 +126,30 @@ def test_detect_video_encoder_and_encode_args() -> None:
     assert "h264_nvenc" in video_encode_args("h264_nvenc")
     assert "libx264" in video_encode_args("libx264")
     assert "aac" in audio_encode_args()
+
+
+def test_render_tracked_vertical_pipes_crop_and_blur_with_audio(tmp_path: Path) -> None:
+    work = _make_work_video(tmp_path / "work.mp4", duration=3)
+    out = tmp_path / "tracked.mp4"
+
+    # First 30 frames cropped (9:16 inside 640x360 -> 202x360), next 30 frames blurred.
+    crops = [
+        FrameCrop(frame_idx=i, layout="crop", x=100, y=0, w=202, h=360)
+        for i in range(30)
+    ] + [
+        FrameCrop(frame_idx=i, layout="blur", x=0, y=0, w=640, h=360)
+        for i in range(30, 60)
+    ]
+
+    result = render_tracked_vertical(work, 0.5, 2.5, out, crop_path=crops)
+    assert result == out
+    assert out.exists()
+    assert not (tmp_path / "tracked.tmp.mp4").exists()
+
+    info = probe_media(out)
+    assert info.width == 1080
+    assert info.height == 1920
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.duration == pytest.approx(2.0, abs=0.15)
+    assert info.fps == pytest.approx(30.0, abs=0.5)
