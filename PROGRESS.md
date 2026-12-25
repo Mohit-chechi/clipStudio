@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 4 — Step 4.2 (12-minute overlapping chunks) done
-- **Next step:** Milestone 4 — Step 4.3 (`google-genai` structured JSON answer — requires `GEMINI_API_KEY` + `GEMINI_MODEL` in `.env` for live test)
+- **Current step:** Milestone 4 — Step 4.3 (`google-genai` structured JSON) implemented; awaiting user `.env` key for live test
+- **Next step:** Milestone 4 — Step 4.4 (Exact clip-selection prompt template)
 
 ## Done
 
@@ -43,7 +43,8 @@
   - **3.8 Free memory:** Wrapped `transcribe_audio()` in `try ... finally` clearing model/segment refs + calling `gc.collect()`, added `TranscriptResult` and `transcribe_video()`, added `python -m app.cli transcribe <video_id>`, and verified model release with `weakref` tests on both success and failure (`8924ea1`).
 - **Milestone 4: Find and score moments**
   - **4.1 One interface:** Added `backend/app/providers/__init__.py`, `llm_base.py` (`LENGTH_CHOICES`, `LLMProviderError`, `ProposedClip`, `ClipProvider`, `FakeClipProvider`, `get_clip_provider()`), `gemini.py` (`GeminiClipProvider`), `ollama.py` (`OllamaClipProvider`), and 4 unit tests in `backend/tests/test_providers.py` (`1cd4297`).
-  - **4.2 Chunks:** Added `backend/app/pipeline/select.py` (`CHUNK_SECONDS = 720.0`, `CHUNK_OVERLAP_SECONDS = 60.0`, `chunk_sentences()`) preserving original sentence IDs, plus 4 unit tests in `backend/tests/test_select.py`.
+  - **4.2 Chunks:** Added `backend/app/pipeline/select.py` (`CHUNK_SECONDS = 720.0`, `CHUNK_OVERLAP_SECONDS = 60.0`, `chunk_sentences()`) preserving original sentence IDs, plus 4 unit tests in `backend/tests/test_select.py` (`1e6e9a4`).
+  - **4.3 Structured answer:** Installed `google-genai` (`3.12.0`, locked in `uv.lock`). Added `ClipProposalList` in `llm_base.py` and implemented `GeminiClipProvider.generate_structured()` using `response_mime_type="application/json"` and `response_schema=ClipProposalList` with the model from `.env`. Unit tests pass with fake client; live check pending user's `GEMINI_API_KEY` and `GEMINI_MODEL` in `M:\clipstudio\.env`.
 
 ## Known problems / open notes
 

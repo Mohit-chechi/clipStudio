@@ -35,6 +35,10 @@ class ProposedClip(BaseModel):
     engagement: int = Field(ge=0, le=100)
 
 
+class ClipProposalList(BaseModel):
+    clips: list[ProposedClip] = Field(default_factory=list)
+
+
 class ClipProvider(Protocol):
     name: str
 
