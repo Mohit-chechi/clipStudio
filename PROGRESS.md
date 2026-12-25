@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.11 (Manual/full crop override) done — Milestone 5 code complete!
-- **Next step:** Milestone 6 — Step 6.1 (Put Montserrat ExtraBold and Inter font files + licences in `backend/assets/fonts/`)
+- **Current step:** Milestone 6 — Step 6.1 (Montserrat ExtraBold & Inter TTF fonts + licences) done
+- **Next step:** Milestone 6 — Step 6.2 (Group words: max 4 words or 20 chars, break on punctuation or pause > 0.5 s)
 
 ## Done
 
@@ -62,7 +62,9 @@
   - **5.8 Smooth:** Added `FrameCrop`, `compute_vertical_crop_size()`, `_interpolate_target_x()`, and `smooth_crop_path()` (5% deadband, 20% lerp/frame, 15% crop width/s cap, immediate jump only at scene cuts) + unit test in `test_crop.py` (`b18e954`).
   - **5.9 Render:** Added `compose_blur_frame()`, `compose_crop_frame()`, `_plan_clip_crops()`, and `render_tracked_vertical()` (pipes 1080×1920 BGR24 frames into FFmpeg with synced audio from `work.mp4`, temp stderr file to avoid deadlocks, atomic rename, `shell=False`) + real FFmpeg test + live render on `Me at the zoo` (`14af701`).
   - **5.10 Debug video:** Added `DebugStats`, `_face_inside_crop()`, and `render_debug_video()` drawing detected/main face boxes and the smoothed crop box with synced audio and returning face-containment percentage + real test + live debug render on `Me at the zoo` (`92.0%` strict full-box containment on shaky handheld clip) (`1b0b9a4`).
-  - **5.11 Manual override:** Added `CropMode`, `build_manual_crop_path()`, `build_full_blur_path()`, and `plan_crop_override()` (`auto`/`manual`/`full` with `crop_x` clamped `0..1`) in `crop.py`; wired into `render_tracked_vertical()` skipping face detection for `manual`/`full`. Added unit & real render tests.
+  - **5.11 Manual override:** Added `CropMode`, `build_manual_crop_path()`, `build_full_blur_path()`, and `plan_crop_override()` (`auto`/`manual`/`full` with `crop_x` clamped `0..1`) in `crop.py`; wired into `render_tracked_vertical()` skipping face detection for `manual`/`full`. Added unit & real render tests (`4ce9005`).
+- **Milestone 6: Captions and thumbnails**
+  - **6.1 Fonts:** Placed static `Montserrat-ExtraBold.ttf` (455 KB), `Inter-Regular.ttf` (412 KB), `Inter-SemiBold.ttf` (420 KB), `Inter-Bold.ttf` (420 KB), plus `Montserrat-OFL.txt` and `Inter-OFL.txt` in `backend/assets/fonts/`. Verified internal TTF family names for `libass`.
 
 ## Known problems / open notes
 
