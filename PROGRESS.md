@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 3 — Step 3.7 (50-word speech guard) done
-- **Next step:** Milestone 3 — Step 3.8 (Release model memory & wrap `transcribe_video()`)
+- **Current step:** Milestone 3 — Step 3.8 (Model cleanup + CLI `transcribe`) done — Milestone 3 complete!
+- **Next step:** Milestone 4 — Step 4.1 (`propose_clips` interface with Gemini, Ollama, and fake providers)
 
 ## Done
 
@@ -39,7 +39,8 @@
   - **3.4 Full transcript:** Added `Word`, `WHISPER_CACHE_DIR`, and streaming `transcribe_audio()` (`language="en"`, `word_timestamps=True`, `vad_filter=True`, monotonic word times, segment-by-segment progress callback) in `backend/app/pipeline/transcribe.py` + 2 unit tests in `backend/tests/test_transcribe.py` + live full transcription of `Me at the zoo` (`f82b2f3`).
   - **3.5 Save `transcript.json`:** Added atomic `save_transcript()` and `load_transcript()` in `backend/app/pipeline/transcribe.py`, round-trip test in `backend/tests/test_transcribe.py`, and saved real `transcript.json` for `927546a61c48681f82bed37587fb1f62` (`9e5d1a7`).
   - **3.6 Build sentences:** Added `Sentence` (`id, start, end, text, start_word_i, end_word_i`) and `build_sentences()` (splits on `.`/`?`/`!`, pause `> 0.8 s`, or 40 words) with boundary tests in `backend/tests/test_transcribe.py` + verified on real `Me at the zoo` transcript (`ed74c68`).
-  - **3.7 Guard:** Added `MIN_TRANSCRIPT_WORDS = 50` and `ensure_enough_speech()` raising `"This video has too little speech to make clips."` when fewer than 50 words, with tests + live check on the 37-word `Me at the zoo` transcript.
+  - **3.7 Guard:** Added `MIN_TRANSCRIPT_WORDS = 50` and `ensure_enough_speech()` raising `"This video has too little speech to make clips."` when fewer than 50 words, with tests + live check on the 37-word `Me at the zoo` transcript (`37067f0`).
+  - **3.8 Free memory:** Wrapped `transcribe_audio()` in `try ... finally` clearing model/segment refs + calling `gc.collect()`, added `TranscriptResult` and `transcribe_video()`, added `python -m app.cli transcribe <video_id>`, and verified model release with `weakref` tests on both success and failure.
 
 ## Known problems / open notes
 

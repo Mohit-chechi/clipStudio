@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import subprocess
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ from app.pipeline.transcribe import (
     load_transcript,
     save_transcript,
     transcribe_audio,
+    transcribe_video,
 )
 
 
@@ -242,3 +244,70 @@ def test_ensure_enough_speech_requires_at_least_50_words() -> None:
         )
 
     ensure_enough_speech(_make_words(MIN_TRANSCRIPT_WORDS))
+
+
+def test_transcribe_audio_releases_model_on_success_and_error(tmp_path: Path) -> None:
+    wav = tmp_path / "audio.wav"
+    wav.write_bytes(b"RIFF")
+
+    refs: list[weakref.ReferenceType[Any]] = []
+
+    class _OkModel:
+        def transcribe(self, path: str, **kwargs: Any) -> tuple[Any, Any]:
+            return iter([]), SimpleNamespace(duration=1.0)
+
+    class _BoomModel:
+        def transcribe(self, path: str, **kwargs: Any) -> tuple[Any, Any]:
+            raise RuntimeError("boom")
+
+    def _ok_factory(*args: Any) -> _OkModel:
+        m = _OkModel()
+        refs.append(weakref.ref(m))
+        return m
+
+    def _boom_factory(*args: Any) -> _BoomModel:
+        m = _BoomModel()
+        refs.append(weakref.ref(m))
+        return m
+
+    transcribe_audio(wav, model_factory=_ok_factory)
+    assert refs[0]() is None
+
+    with pytest.raises(RuntimeError, match="boom"):
+        transcribe_audio(wav, model_factory=_boom_factory)
+    assert refs[1]() is None
+
+
+def test_transcribe_video_saves_or_guards(tmp_path: Path) -> None:
+    wav = tmp_path / "audio.wav"
+    wav.write_bytes(b"RIFF")
+
+    def _make_factory(count: int) -> Any:
+        class _Model:
+            def transcribe(self, path: str, **kwargs: Any) -> tuple[Any, Any]:
+                words = [
+                    SimpleNamespace(
+                        start=idx * 0.3,
+                        end=idx * 0.3 + 0.2,
+                        word=f"word{idx}" + ("." if idx == count - 1 else ""),
+                        probability=0.9,
+                    )
+                    for idx in range(count)
+                ]
+                return iter([SimpleNamespace(end=count * 0.3, words=words)]), SimpleNamespace(
+                    duration=count * 0.3
+                )
+
+        return lambda *args: _Model()
+
+    with pytest.raises(TranscribeError) as exc_info:
+        transcribe_video(tmp_path, model_factory=_make_factory(10))
+    assert exc_info.value.code == "too_little_speech"
+    assert not (tmp_path / "transcript.json").exists()
+
+    result = transcribe_video(tmp_path, model_factory=_make_factory(55))
+    assert result.transcript_path == tmp_path / "transcript.json"
+    assert result.transcript_path.exists()
+    assert len(result.words) == 55
+    assert len(result.sentences) == 2
+    assert result.elapsed_seconds >= 0

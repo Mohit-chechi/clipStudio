@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -29,6 +31,15 @@ class Sentence:
     text: str
     start_word_i: int
     end_word_i: int
+
+
+@dataclass(frozen=True)
+class TranscriptResult:
+    transcript_path: Path
+    words: list[Word]
+    sentences: list[Sentence]
+    duration: float
+    elapsed_seconds: float
 
 
 SENTENCE_PAUSE_SECONDS = 0.8
@@ -138,43 +149,54 @@ def transcribe_audio(
     factory = model_factory or _default_model_factory
 
     model = factory(chosen_model, chosen_device, chosen_compute, download_root)
-    segments, info = model.transcribe(
-        str(audio_path),
-        language="en",
-        word_timestamps=True,
-        vad_filter=True,
-    )
-
-    duration = float(getattr(info, "duration", 0.0) or 0.0)
+    segments: Any = None
+    info: Any = None
     words: list[Word] = []
-    last_end = 0.0
+    duration = 0.0
 
-    for seg in segments:
-        seg_words = getattr(seg, "words", None) or []
-        for raw_word in seg_words:
-            text = str(getattr(raw_word, "word", "")).strip()
-            if not text:
-                continue
-            start = max(last_end, float(raw_word.start))
-            end = max(start, float(raw_word.end))
-            prob = float(getattr(raw_word, "probability", 0.0))
-            words.append(
-                Word(
-                    i=len(words),
-                    start=round(start, 3),
-                    end=round(end, 3),
-                    text=text,
-                    probability=round(max(0.0, min(1.0, prob)), 3),
+    try:
+        segments, info = model.transcribe(
+            str(audio_path),
+            language="en",
+            word_timestamps=True,
+            vad_filter=True,
+        )
+
+        duration = float(getattr(info, "duration", 0.0) or 0.0)
+        last_end = 0.0
+
+        for seg in segments:
+            seg_words = getattr(seg, "words", None) or []
+            for raw_word in seg_words:
+                text = str(getattr(raw_word, "word", "")).strip()
+                if not text:
+                    continue
+                start = max(last_end, float(raw_word.start))
+                end = max(start, float(raw_word.end))
+                prob = float(getattr(raw_word, "probability", 0.0))
+                words.append(
+                    Word(
+                        i=len(words),
+                        start=round(start, 3),
+                        end=round(end, 3),
+                        text=text,
+                        probability=round(max(0.0, min(1.0, prob)), 3),
+                    )
                 )
-            )
-            last_end = end
+                last_end = end
 
-        if on_progress is not None and duration > 0:
-            pct = max(0.0, min(100.0, (float(seg.end) / duration) * 100.0))
-            on_progress(pct)
+            if on_progress is not None and duration > 0:
+                pct = max(0.0, min(100.0, (float(seg.end) / duration) * 100.0))
+                on_progress(pct)
 
-    if on_progress is not None:
-        on_progress(100.0)
+        if on_progress is not None:
+            on_progress(100.0)
+    finally:
+        # Release model references and trigger GC so RAM/VRAM returns immediately.
+        segments = None
+        info = None
+        model = None
+        gc.collect()
 
     return words, duration
 
@@ -270,3 +292,45 @@ def ensure_enough_speech(
             "too_little_speech",
             "This video has too little speech to make clips.",
         )
+
+
+def transcribe_video(
+    video_dir: Path,
+    *,
+    model_name: str | None = None,
+    device: str | None = None,
+    compute_type: str | None = None,
+    download_root: Path = WHISPER_CACHE_DIR,
+    on_progress: Callable[[float], None] | None = None,
+    model_factory: Callable[..., Any] | None = None,
+    enforce_min_words: bool = True,
+) -> TranscriptResult:
+    """Extract audio (if needed), transcribe, guard >=50 words, save JSON, build sentences."""
+    t0 = time.perf_counter()
+    work_path = video_dir / "work.mp4"
+    audio_path = video_dir / "audio.wav"
+    if not audio_path.exists():
+        audio_path = extract_audio(work_path, video_dir)
+
+    words, duration = transcribe_audio(
+        audio_path,
+        model_name=model_name,
+        device=device,
+        compute_type=compute_type,
+        download_root=download_root,
+        on_progress=on_progress,
+        model_factory=model_factory,
+    )
+    if enforce_min_words:
+        ensure_enough_speech(words)
+
+    transcript_path = save_transcript(video_dir, words)
+    sentences = build_sentences(words)
+    elapsed = time.perf_counter() - t0
+    return TranscriptResult(
+        transcript_path=transcript_path,
+        words=words,
+        sentences=sentences,
+        duration=duration,
+        elapsed_seconds=elapsed,
+    )
