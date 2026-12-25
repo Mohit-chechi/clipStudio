@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from app.pipeline.select import (
     ClipCandidate,
     chunk_sentences,
     filter_bad_clips,
+    load_clips,
     overlap_ratio,
+    save_clips,
+    select_clips,
     sentences_to_time_range,
 )
 from app.pipeline.transcribe import Sentence, Word
+from app.providers.llm_base import FakeClipProvider, ProposedClip
 
 
 def _make_sentences(count: int, step_seconds: float = 30.0) -> list[Sentence]:
@@ -164,3 +171,75 @@ def test_filter_bad_clips_removes_wrong_lengths_and_overlaps() -> None:
     assert [c.headline for c in filter_bad_clips(slightly_over, length=(30, 100))] == [
         "winner"
     ]
+
+
+def test_select_clips_scores_ranks_dedupes_and_saves_json(tmp_path: Path) -> None:
+    # Build two distinct 32-second moments (90 words each -> ~168 WPM ideal pacing)
+    words: list[Word] = []
+    sents: list[Sentence] = []
+    for s_idx, base_t in enumerate((0.0, 60.0)):
+        start_i = len(words)
+        for w_idx in range(90):
+            ws = round(base_t + w_idx * 0.35, 3)
+            words.append(
+                Word(i=len(words), start=ws, end=round(ws + 0.3, 3), text="word", probability=0.95)
+            )
+        sents.append(
+            Sentence(
+                id=s_idx,
+                start=words[start_i].start,
+                end=words[-1].end,
+                text=f"Moment {s_idx}.",
+                start_word_i=start_i,
+                end_word_i=len(words) - 1,
+            )
+        )
+
+    proposals = [
+        ProposedClip(
+            start_sentence=0,
+            end_sentence=0,
+            headline="Weaker first clip",
+            reason="Decent point.",
+            description="Desc 0.",
+            hashtags=["#a", "#b", "#c"],
+            hook=50,
+            engagement=50,
+        ),
+        ProposedClip(
+            start_sentence=1,
+            end_sentence=1,
+            headline="Stronger second clip",
+            reason="Opens sharp.",
+            description="Desc 1.",
+            hashtags=["#x", "#y", "#z"],
+            hook=90,
+            engagement=80,
+        ),
+        # Invalid sentence ID bypassed by a raw fake provider should be safely skipped
+        ProposedClip(
+            start_sentence=0,
+            end_sentence=99,
+            headline="Invalid range",
+            reason="Bad.",
+            description="Bad.",
+            hashtags=["#a", "#b", "#c"],
+            hook=100,
+            engagement=100,
+        ),
+    ]
+    provider = FakeClipProvider(clips=proposals)
+
+    clips = select_clips(words, sents, provider, count=5, length=(30, 60))
+    assert len(clips) == 2
+    assert clips[0].headline == "Stronger second clip"
+    assert clips[1].headline == "Weaker first clip"
+    assert clips[0].score > clips[1].score
+    assert clips[0].pacing == 100.0
+
+    path = save_clips(tmp_path, clips)
+    assert path == tmp_path / "clips.json"
+    assert not (tmp_path / "clips.tmp.json").exists()
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["clips"][0]["rank"] == 1
+    assert load_clips(path) == clips
