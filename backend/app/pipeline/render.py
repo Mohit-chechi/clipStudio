@@ -11,12 +11,14 @@ import cv2
 import numpy as np
 
 from app.pipeline.crop import (
+    CropMode,
     FaceSample,
     FrameCrop,
     Shot,
     choose_shot_layouts,
     detect_faces_in_video,
     detect_shots,
+    plan_crop_override,
     smooth_crop_path,
 )
 
@@ -335,6 +337,8 @@ def render_tracked_vertical(
     end: float,
     output_path: Path,
     *,
+    crop_mode: CropMode = "auto",
+    crop_x: float = 0.5,
     crop_path: Sequence[FrameCrop] | None = None,
     frame_renderer: Callable[[np.ndarray, FrameCrop], np.ndarray] | None = None,
     encoder: str | None = None,
@@ -356,16 +360,29 @@ def render_tracked_vertical(
     try:
         fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
         start_frame = max(0, round(start * fps))
         end_frame = min(total_frames, start_frame + max(1, round(duration * fps)))
-        if end_frame <= start_frame:
+        if end_frame <= start_frame or frame_w <= 0 or frame_h <= 0:
             raise RenderError("invalid_range", "Clip range is outside the video.")
 
-        crops = (
-            list(crop_path)
-            if crop_path is not None
-            else _plan_clip_crops(work_path, start_frame, end_frame, fps)
-        )
+        if crop_path is not None:
+            crops = list(crop_path)
+        else:
+            override = plan_crop_override(
+                crop_mode,
+                start_frame,
+                end_frame,
+                frame_w,
+                frame_h,
+                crop_x=crop_x,
+            )
+            crops = (
+                override
+                if override is not None
+                else _plan_clip_crops(work_path, start_frame, end_frame, fps)
+            )
         crop_by_frame = {c.frame_idx: c for c in crops}
         # Support 0-based crop paths passed directly in tests or callers.
         zero_based = bool(crops) and crops[0].frame_idx == 0 and start_frame > 0

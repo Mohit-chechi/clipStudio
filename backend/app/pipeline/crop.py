@@ -23,6 +23,8 @@ SMOOTH_ALPHA = 0.20
 MAX_SPEED_PER_SEC = 0.15
 _MAX_DETECT_WIDTH = 640
 
+CropMode = Literal["auto", "manual", "full"]
+
 
 @dataclass(frozen=True)
 class Shot:
@@ -402,3 +404,60 @@ def smooth_crop_path(
             )
 
     return results
+
+
+def build_manual_crop_path(
+    start_frame: int,
+    end_frame: int,
+    frame_w: int,
+    frame_h: int,
+    *,
+    crop_x: float = 0.5,
+) -> list[FrameCrop]:
+    """Fixed 9:16 crop positioned horizontally by `crop_x` (`0.0` left .. `1.0` right)."""
+    clamped = max(0.0, min(1.0, float(crop_x)))
+    crop_w, crop_h = compute_vertical_crop_size(frame_w, frame_h)
+    max_x = max(0, frame_w - crop_w)
+    x = round(max_x * clamped)
+    y = max(0, (frame_h - crop_h) // 2)
+    return [
+        FrameCrop(frame_idx=i, layout="crop", x=x, y=y, w=crop_w, h=crop_h)
+        for i in range(start_frame, end_frame)
+    ]
+
+
+def build_full_blur_path(
+    start_frame: int,
+    end_frame: int,
+    frame_w: int,
+    frame_h: int,
+) -> list[FrameCrop]:
+    """Full-frame blurred-background layout for every frame in `[start_frame, end_frame)`."""
+    return [
+        FrameCrop(frame_idx=i, layout="blur", x=0, y=0, w=frame_w, h=frame_h)
+        for i in range(start_frame, end_frame)
+    ]
+
+
+def plan_crop_override(
+    crop_mode: str,
+    start_frame: int,
+    end_frame: int,
+    frame_w: int,
+    frame_h: int,
+    *,
+    crop_x: float = 0.5,
+) -> list[FrameCrop] | None:
+    """Return fixed crop path for `manual`/`full`, or `None` when `crop_mode == 'auto'`."""
+    if crop_mode == "auto":
+        return None
+    if crop_mode == "manual":
+        return build_manual_crop_path(
+            start_frame, end_frame, frame_w, frame_h, crop_x=crop_x
+        )
+    if crop_mode == "full":
+        return build_full_blur_path(start_frame, end_frame, frame_w, frame_h)
+    raise CropError(
+        "invalid_crop_mode",
+        "Crop mode must be auto, manual, or full.",
+    )

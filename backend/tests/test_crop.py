@@ -18,6 +18,7 @@ from app.pipeline.crop import (
     detect_shots,
     load_yunet_detector,
     pick_main_face,
+    plan_crop_override,
     smooth_crop_path,
     validate_yunet_model,
 )
@@ -236,3 +237,24 @@ def test_smooth_crop_path_deadband_speed_cap_and_cut_jump() -> None:
 
     # Scene cut at frame 40 jumps straight to left edge (clamped at 0)
     assert path[40].x == 0
+
+
+def test_plan_crop_override_auto_manual_and_full() -> None:
+    assert plan_crop_override("auto", 0, 10, 1920, 1080) is None
+
+    left = plan_crop_override("manual", 0, 5, 1920, 1080, crop_x=-0.5)
+    assert left is not None and len(left) == 5
+    assert left[0].layout == "crop" and left[0].x == 0 and left[0].w == 608
+
+    mid = plan_crop_override("manual", 0, 5, 1920, 1080, crop_x=0.5)
+    assert mid is not None and mid[0].x == 656
+
+    right = plan_crop_override("manual", 0, 5, 1920, 1080, crop_x=1.5)
+    assert right is not None and right[0].x == 1312
+
+    full = plan_crop_override("full", 0, 5, 1920, 1080)
+    assert full is not None and all(f.layout == "blur" for f in full)
+
+    with pytest.raises(CropError) as exc_info:
+        plan_crop_override("weird", 0, 5, 1920, 1080)
+    assert exc_info.value.code == "invalid_crop_mode"

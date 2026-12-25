@@ -133,7 +133,6 @@ def test_render_tracked_vertical_pipes_crop_and_blur_with_audio(tmp_path: Path) 
     work = _make_work_video(tmp_path / "work.mp4", duration=3)
     out = tmp_path / "tracked.mp4"
 
-    # First 30 frames cropped (9:16 inside 640x360 -> 202x360), next 30 frames blurred.
     crops = [
         FrameCrop(frame_idx=i, layout="crop", x=100, y=0, w=202, h=360)
         for i in range(30)
@@ -171,3 +170,21 @@ def test_render_debug_video_outputs_overlay_video_and_stats(tmp_path: Path) -> N
     assert info.height == 360
     assert info.video_codec == "h264"
     assert info.audio_codec == "aac"
+
+
+def test_render_tracked_vertical_manual_and_full_overrides(tmp_path: Path) -> None:
+    work = _make_work_video(tmp_path / "work.mp4", duration=2)
+
+    manual = render_tracked_vertical(
+        work, 0.0, 1.0, tmp_path / "manual.mp4", crop_mode="manual", crop_x=0.0
+    )
+    info_m = probe_media(manual)
+    assert (info_m.width, info_m.height) == (1080, 1920)
+    assert info_m.video_codec == "h264" and info_m.audio_codec == "aac"
+
+    full = render_tracked_vertical(
+        work, 0.0, 1.0, tmp_path / "full.mp4", crop_mode="full"
+    )
+    info_f = probe_media(full)
+    assert (info_f.width, info_f.height) == (1080, 1920)
+    assert info_f.video_codec == "h264" and info_f.audio_codec == "aac"
