@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -160,3 +161,39 @@ def transcribe_audio(
         on_progress(100.0)
 
     return words, duration
+
+
+def save_transcript(video_dir: Path, words: list[Word]) -> Path:
+    """Atomically write `transcript.json` with `words: [{i, start, end, text, probability}]`."""
+    video_dir.mkdir(parents=True, exist_ok=True)
+    out_path = video_dir / "transcript.json"
+    tmp_path = video_dir / "transcript.tmp.json"
+    payload = {"words": [asdict(w) for w in words]}
+
+    try:
+        tmp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        tmp_path.replace(out_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return out_path
+
+
+def load_transcript(transcript_path: Path) -> list[Word]:
+    """Read words back from `transcript.json`."""
+    data = json.loads(transcript_path.read_text(encoding="utf-8"))
+    raw_words = data.get("words") or []
+    return [
+        Word(
+            i=int(w["i"]),
+            start=float(w["start"]),
+            end=float(w["end"]),
+            text=str(w["text"]),
+            probability=float(w["probability"]),
+        )
+        for w in raw_words
+    ]

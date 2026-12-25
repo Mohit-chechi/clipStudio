@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from app.pipeline.transcribe import TranscribeError, extract_audio, transcribe_audio
+from app.pipeline.transcribe import (
+    TranscribeError,
+    Word,
+    extract_audio,
+    load_transcript,
+    save_transcript,
+    transcribe_audio,
+)
 
 
 def _make_work_mp4(output: Path) -> Path:
@@ -162,3 +169,19 @@ def test_transcribe_audio_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(TranscribeError) as exc_info:
         transcribe_audio(tmp_path / "missing.wav")
     assert exc_info.value.code == "audio_missing"
+
+
+def test_save_and_load_transcript_round_trip(tmp_path: Path) -> None:
+    words = [
+        Word(i=0, start=0.12, end=0.45, text="Hello,", probability=0.98),
+        Word(i=1, start=0.5, end=0.92, text="café!", probability=0.87),
+    ]
+
+    path = save_transcript(tmp_path, words)
+
+    assert path == tmp_path / "transcript.json"
+    assert not (tmp_path / "transcript.tmp.json").exists()
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert list(raw.keys()) == ["words"]
+    assert list(raw["words"][0].keys()) == ["i", "start", "end", "text", "probability"]
+    assert load_transcript(path) == words
