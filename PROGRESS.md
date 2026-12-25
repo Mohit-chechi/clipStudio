@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.3 (Part A: encoder auto-detection + AAC) done — Part A complete!
-- **Next step:** Milestone 5 — Step 5.4 (Part B: download YuNet face model into `backend/assets/`)
+- **Current step:** Milestone 5 — Step 5.4 (Part B: YuNet face model + OpenCV) done
+- **Next step:** Milestone 5 — Step 5.5 (Find scene cuts with PySceneDetect)
 
 ## Done
 
@@ -54,7 +54,8 @@
 - **Milestone 5: Vertical video and face tracking**
   - **5.1 Cut (Part A):** Added `backend/app/pipeline/render.py` (`RenderError`, `cut_clip()` with `-ss` before `-i`, `-t`, CFR 30 fps `libx264`/AAC re-encode, atomic rename, `shell=False`) and 2 real FFmpeg tests in `backend/tests/test_render.py` (`941efaa`).
   - **5.2 Blurred background (Part A):** Added exact `BLURRED_VERTICAL_FILTER` and `render_blurred_vertical()` (1080×1920, centered full frame over blurred copy, `fps=30`, `yuv420p`, AAC audio) + real FFmpeg test + live clip rendered for `Me at the zoo` (`784316a`).
-  - **5.3 Encode (Part A complete):** Added `detect_video_encoder()` (actually probes `h264_nvenc`, falls back to `libx264`), cached `get_video_encoder()`, `video_encode_args()`, and `audio_encode_args()`; wired into `cut_clip()` and `render_blurred_vertical()` + tests. Confirmed real machine selects `libx264`.
+  - **5.3 Encode (Part A complete):** Added `detect_video_encoder()` (actually probes `h264_nvenc`, falls back to `libx264`), cached `get_video_encoder()`, `video_encode_args()`, and `audio_encode_args()`; wired into `cut_clip()` and `render_blurred_vertical()` + tests. Confirmed real machine selects `libx264` (`d1ee309`).
+  - **5.4 Face model (Part B):** Installed `opencv-python-headless` (`5.1.0.95`, locked in `uv.lock`). Downloaded `face_detection_yunet_2023mar.onnx` (232,589 bytes / 227.1 KB, git-ignored) into `backend/assets/`. Added `backend/app/pipeline/crop.py` (`validate_yunet_model`, `load_yunet_detector`) and `backend/tests/test_crop.py` verifying real OpenCV `FaceDetectorYN` load.
 
 ## Known problems / open notes
 
