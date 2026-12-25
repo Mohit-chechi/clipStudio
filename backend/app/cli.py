@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from app.auth import AuthError, create_user
 from app.config import VIDEOS_DIR, SettingsError, settings
+from app.db import get_engine, init_db
 from app.pipeline.captions import (
     CAPTION_STYLES,
     CaptionPosition,
@@ -106,6 +109,15 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("lower", "middle"),
         default="lower",
         help="Vertical caption placement",
+    )
+
+    create_user_parser = subparsers.add_parser(
+        "create-user",
+        help="Create a private user account (there is no public sign-up)",
+    )
+    create_user_parser.add_argument(
+        "username",
+        help="Username (3-32 chars: letters, numbers, '.', '_', '-')",
     )
     return parser
 
@@ -325,6 +337,18 @@ def _cmd_run(
     return 0
 
 
+def _cmd_create_user(username: str) -> int:
+    password = getpass.getpass("Password: ")
+    confirm = getpass.getpass("Confirm password: ")
+    if password != confirm:
+        print("Error: Passwords do not match.", file=sys.stderr)
+        return 1
+    engine = init_db(get_engine())
+    user = create_user(engine, username, password)
+    print(f"Created user '{user.username}' (id: {user.id}).")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -342,7 +366,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.style,
                 args.position,
             )
+        if args.command == "create-user":
+            return _cmd_create_user(args.username)
     except (
+        AuthError,
         IngestError,
         TranscribeError,
         LLMProviderError,

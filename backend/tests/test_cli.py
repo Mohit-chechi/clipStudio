@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from app import cli
+from app.db import create_db_engine, init_db
 from app.pipeline.select import ClipCandidate
 from app.pipeline.transcribe import Sentence, TranscriptResult, Word
 from app.providers.llm_base import FakeClipProvider
@@ -195,3 +196,28 @@ def test_cli_run_rejects_bad_count(capsys: pytest.CaptureFixture[str]) -> None:
     err = capsys.readouterr().err
     assert code == 1
     assert "between 2 and 10" in err
+
+
+def test_cli_create_user_prompts_securely_and_checks_match(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    engine = create_db_engine(tmp_path / "app.db")
+    try:
+        init_db(engine)
+        monkeypatch.setattr(cli, "get_engine", lambda: engine)
+
+        answers = iter(["secret123", "different"])
+        monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: next(answers))
+        assert cli.main(["create-user", "alice"]) == 1
+        assert "do not match" in capsys.readouterr().err
+
+        answers_ok = iter(["secret123", "secret123"])
+        monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: next(answers_ok))
+        assert cli.main(["create-user", "Alice"]) == 0
+        out = capsys.readouterr().out
+        assert "Created user 'alice'" in out
+        assert "secret123" not in out
+    finally:
+        engine.dispose()
