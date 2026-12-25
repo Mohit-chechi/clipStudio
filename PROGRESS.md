@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 2 — Step 2.3 (YouTube link validation) done
-- **Next step:** Milestone 2 — Step 2.4 (Read YouTube video metadata with `yt-dlp --dump-single-json --no-playlist`)
+- **Current step:** Milestone 2 — Step 2.4 (`yt-dlp` metadata check) done
+- **Next step:** Milestone 2 — Step 2.5 (`yt-dlp` download up to 1080p with progress)
 
 ## Done
 
@@ -26,7 +26,8 @@
 - **Milestone 2: Get the video**
   - **2.1 One folder per video:** Added `backend/app/pipeline/__init__.py`, `backend/app/pipeline/ingest.py` (`generate_video_id`, `validate_video_id`, `get_video_dir`, `create_video_dir`, `IngestError`), and tests in `backend/tests/test_ingest.py` (`2022d91`).
   - **2.2 Local file:** Extended `backend/app/pipeline/ingest.py` with `MediaInfo`, `probe_media()` (`ffprobe` JSON, `shell=False`), `validate_media_info()` (4 GB & 2-hour limits, video + audio required, exact guide messages), and `ingest_local_file()` (copies to `source<safe_ext>`, cleans up folder on failure). Added real FFmpeg/ffprobe tests in `backend/tests/test_ingest.py` (`c472ffd`).
-  - **2.3 Check the link:** Added `validate_youtube_url()` in `backend/app/pipeline/ingest.py` (HTTPS only, exact host allowlist `youtube.com`/`www.youtube.com`/`m.youtube.com`/`youtu.be`, blocks userinfo/ports/playlists/bad IDs, honors `ALLOW_YOUTUBE_LINKS`, normalizes to single-video URL) and 27 new test cases in `backend/tests/test_ingest.py`.
+  - **2.3 Check the link:** Added `validate_youtube_url()` in `backend/app/pipeline/ingest.py` (HTTPS only, exact host allowlist `youtube.com`/`www.youtube.com`/`m.youtube.com`/`youtu.be`, blocks userinfo/ports/playlists/bad IDs, honors `ALLOW_YOUTUBE_LINKS`, normalizes to single-video URL) and 27 new test cases in `backend/tests/test_ingest.py` (`e9b48df`).
+  - **2.4 Read before downloading:** Installed `yt-dlp[default]` (`2026.12.12` + `yt-dlp-ejs 0.9.0`, locked in `uv.lock`). Added `YouTubeInfo`, `_map_ytdlp_error()`, and `fetch_youtube_info()` (`--dump-single-json --no-playlist`, `shell=False`, no cookies/proxies, refuses live/upcoming/>2h) with 9 new unit tests + live metadata check (`jNQXAC9IVRw`).
 
 ## Known problems / open notes
 

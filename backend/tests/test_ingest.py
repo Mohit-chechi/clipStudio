@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,6 +14,7 @@ from app.pipeline.ingest import (
     IngestError,
     MediaInfo,
     create_video_dir,
+    fetch_youtube_info,
     generate_video_id,
     get_video_dir,
     ingest_local_file,
@@ -259,5 +262,137 @@ def test_validate_youtube_url_disabled_blocks_even_valid_link() -> None:
         validate_youtube_url(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             allow_youtube_links=False,
+        )
+    assert exc_info.value.code == "youtube_links_disabled"
+
+
+def _fake_runner(
+    *, returncode: int = 0, stdout: str = "", stderr: str = ""
+) -> Any:
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert kwargs.get("shell") is False
+        assert "--dump-single-json" in cmd
+        assert "--no-playlist" in cmd
+        assert "--cookies" not in cmd
+        assert "--proxy" not in cmd
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=returncode, stdout=stdout, stderr=stderr
+        )
+
+    return _run
+
+
+def test_fetch_youtube_info_parses_metadata() -> None:
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Me at the zoo",
+            "duration": 19,
+            "is_live": False,
+            "live_status": "not_live",
+            "channel": "jawed",
+        }
+    )
+    info = fetch_youtube_info(
+        "https://youtu.be/jNQXAC9IVRw",
+        allow_youtube_links=True,
+        runner=_fake_runner(stdout=payload),
+    )
+    assert info.video_id == "jNQXAC9IVRw"
+    assert info.title == "Me at the zoo"
+    assert info.duration == 19.0
+    assert info.is_live is False
+    assert info.live_status == "not_live"
+    assert info.channel == "jawed"
+
+
+@pytest.mark.parametrize(
+    ("is_live", "live_status"),
+    [(True, "is_live"), (False, "is_live"), (False, "is_upcoming")],
+)
+def test_fetch_youtube_info_refuses_live_and_upcoming(
+    is_live: bool, live_status: str
+) -> None:
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Live stream",
+            "duration": 0,
+            "is_live": is_live,
+            "live_status": live_status,
+        }
+    )
+    with pytest.raises(IngestError) as exc_info:
+        fetch_youtube_info(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            allow_youtube_links=True,
+            runner=_fake_runner(stdout=payload),
+        )
+    assert exc_info.value.code == "live_video"
+    assert exc_info.value.message == "Live videos are not supported yet."
+
+
+def test_fetch_youtube_info_refuses_too_long() -> None:
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Long talk",
+            "duration": MAX_DURATION_SECONDS + 1,
+            "is_live": False,
+            "live_status": "not_live",
+        }
+    )
+    with pytest.raises(IngestError) as exc_info:
+        fetch_youtube_info(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            allow_youtube_links=True,
+            runner=_fake_runner(stdout=payload),
+        )
+    assert exc_info.value.code == "video_too_long"
+    assert exc_info.value.message == "The video is longer than 2 hours."
+
+
+@pytest.mark.parametrize(
+    ("stderr", "expected_code", "expected_msg"),
+    [
+        (
+            "ERROR: Private video. Sign in if you've been granted access",
+            "video_unavailable",
+            "This video is private or unavailable.",
+        ),
+        (
+            "ERROR: Sign in to confirm your age. This video may be inappropriate for some users.",
+            "age_restricted",
+            "Age-restricted videos cannot be downloaded. Upload the file instead.",
+        ),
+        (
+            "ERROR: This live event will begin in 3 hours.",
+            "live_video",
+            "Live videos are not supported yet.",
+        ),
+    ],
+)
+def test_fetch_youtube_info_maps_ytdlp_errors(
+    stderr: str, expected_code: str, expected_msg: str
+) -> None:
+    with pytest.raises(IngestError) as exc_info:
+        fetch_youtube_info(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            allow_youtube_links=True,
+            runner=_fake_runner(returncode=1, stderr=stderr),
+        )
+    assert exc_info.value.code == expected_code
+    assert exc_info.value.message == expected_msg
+
+
+def test_fetch_youtube_info_disabled_never_calls_ytdlp() -> None:
+    def _should_not_run(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("yt-dlp must not run when ALLOW_YOUTUBE_LINKS=false")
+
+    with pytest.raises(IngestError) as exc_info:
+        fetch_youtube_info(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            allow_youtube_links=False,
+            runner=_should_not_run,
         )
     assert exc_info.value.code == "youtube_links_disabled"

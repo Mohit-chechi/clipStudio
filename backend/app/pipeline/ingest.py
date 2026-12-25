@@ -5,6 +5,8 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +46,17 @@ class MediaInfo:
     video_codec: str | None
     audio_codec: str | None
     source_path: Path
+
+
+@dataclass(frozen=True)
+class YouTubeInfo:
+    url: str
+    video_id: str
+    title: str
+    duration: float
+    is_live: bool
+    live_status: str | None
+    channel: str | None
 
 
 def generate_video_id() -> str:
@@ -285,3 +298,134 @@ def validate_youtube_url(
         )
 
     return f"https://www.youtube.com/watch?v={yt_id}"
+
+
+def _map_ytdlp_error(stderr: str) -> IngestError:
+    text = (stderr or "").lower()
+    if any(
+        hint in text
+        for hint in (
+            "sign in to confirm your age",
+            "age-restricted",
+            "age restricted",
+            "inappropriate for some users",
+        )
+    ):
+        return IngestError(
+            "age_restricted",
+            "Age-restricted videos cannot be downloaded. Upload the file instead.",
+        )
+    if any(
+        hint in text
+        for hint in (
+            "live event will begin",
+            "premieres in",
+            "is currently live",
+            "this live stream",
+        )
+    ):
+        return IngestError("live_video", "Live videos are not supported yet.")
+    if any(
+        hint in text
+        for hint in (
+            "private video",
+            "video unavailable",
+            "unavailable",
+            "has been removed",
+            "does not exist",
+            "members-only",
+            "join this channel",
+            "copyright",
+        )
+    ):
+        return IngestError(
+            "video_unavailable",
+            "This video is private or unavailable.",
+        )
+    return IngestError(
+        "youtube_fetch_failed",
+        "Could not read this YouTube link. Check the link and try again.",
+    )
+
+
+def fetch_youtube_info(
+    raw_url: str,
+    *,
+    allow_youtube_links: bool | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> YouTubeInfo:
+    """Read title, duration, and live status from YouTube without downloading."""
+    url = validate_youtube_url(raw_url, allow_youtube_links=allow_youtube_links)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--dump-single-json",
+        "--no-playlist",
+        "--no-warnings",
+        "--",
+        url,
+    ]
+    try:
+        result = runner(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise IngestError(
+            "youtube_timeout",
+            "Reading this YouTube link took too long. Please try again.",
+        ) from exc
+
+    if result.returncode != 0:
+        raise _map_ytdlp_error(result.stderr)
+
+    try:
+        data: dict[str, Any] = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise IngestError(
+            "youtube_fetch_failed",
+            "Could not read this YouTube link. Check the link and try again.",
+        ) from exc
+
+    if data.get("_type") == "playlist":
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a link to a single YouTube video.",
+        )
+
+    is_live = bool(data.get("is_live"))
+    live_status = data.get("live_status")
+    if is_live or live_status in {"is_live", "is_upcoming"}:
+        raise IngestError("live_video", "Live videos are not supported yet.")
+
+    duration = _parse_float(data.get("duration"))
+    if duration <= 0:
+        raise IngestError(
+            "youtube_fetch_failed",
+            "Could not determine how long this video is.",
+        )
+    if duration > MAX_DURATION_SECONDS:
+        raise IngestError("video_too_long", "The video is longer than 2 hours.")
+
+    yt_id = str(data.get("id") or "")
+    title = str(data.get("title") or "Untitled video").strip() or "Untitled video"
+    channel_raw = data.get("channel") or data.get("uploader")
+    channel = str(channel_raw).strip() if channel_raw else None
+
+    return YouTubeInfo(
+        url=url,
+        video_id=yt_id,
+        title=title,
+        duration=duration,
+        is_live=is_live,
+        live_status=str(live_status) if live_status else None,
+        channel=channel,
+    )
