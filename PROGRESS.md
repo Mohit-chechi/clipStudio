@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.2 (Part A: blurred-background 1080×1920 layout) done
-- **Next step:** Milestone 5 — Step 5.3 (Part A: encoder selection `h264_nvenc` / `libx264` + AAC, test Part A)
+- **Current step:** Milestone 5 — Step 5.3 (Part A: encoder auto-detection + AAC) done — Part A complete!
+- **Next step:** Milestone 5 — Step 5.4 (Part B: download YuNet face model into `backend/assets/`)
 
 ## Done
 
@@ -53,7 +53,8 @@
   - **4.9 Backup (Ollama):** Implemented `OllamaClipProvider` (`/api/generate`, JSON schema `format`, shared prompt, `call_with_retries()`, plain unreachable error, stdlib `urllib.request`) + unit tests in `test_providers.py`. Confirmed Ollama is not installed on this laptop yet; live Gemini & Ollama checks remain pending setup (`c9e93e2`).
 - **Milestone 5: Vertical video and face tracking**
   - **5.1 Cut (Part A):** Added `backend/app/pipeline/render.py` (`RenderError`, `cut_clip()` with `-ss` before `-i`, `-t`, CFR 30 fps `libx264`/AAC re-encode, atomic rename, `shell=False`) and 2 real FFmpeg tests in `backend/tests/test_render.py` (`941efaa`).
-  - **5.2 Blurred background (Part A):** Added exact `BLURRED_VERTICAL_FILTER` and `render_blurred_vertical()` (1080×1920, centered full frame over blurred copy, `fps=30`, `yuv420p`, AAC audio) + real FFmpeg test + live clip rendered for `Me at the zoo`.
+  - **5.2 Blurred background (Part A):** Added exact `BLURRED_VERTICAL_FILTER` and `render_blurred_vertical()` (1080×1920, centered full frame over blurred copy, `fps=30`, `yuv420p`, AAC audio) + real FFmpeg test + live clip rendered for `Me at the zoo` (`784316a`).
+  - **5.3 Encode (Part A complete):** Added `detect_video_encoder()` (actually probes `h264_nvenc`, falls back to `libx264`), cached `get_video_encoder()`, `video_encode_args()`, and `audio_encode_args()`; wired into `cut_clip()` and `render_blurred_vertical()` + tests. Confirmed real machine selects `libx264`.
 
 ## Known problems / open notes
 

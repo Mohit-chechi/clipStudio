@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 
 BLURRED_VERTICAL_FILTER = (
@@ -21,11 +23,65 @@ class RenderError(RuntimeError):
         self.message = message
 
 
+def detect_video_encoder(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> str:
+    """Return `h264_nvenc` if it can actually encode on this machine, else `libx264`."""
+    probe_cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=256x256:d=0.1",
+        "-c:v",
+        "h264_nvenc",
+        "-f",
+        "null",
+        "-",
+    ]
+    try:
+        res = runner(
+            probe_cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+    except FileNotFoundError:
+        return "libx264"
+    return "h264_nvenc" if res.returncode == 0 else "libx264"
+
+
+@lru_cache(maxsize=1)
+def get_video_encoder() -> str:
+    """Cached result of `detect_video_encoder()` for this process."""
+    return detect_video_encoder()
+
+
+def video_encode_args(encoder: str | None = None) -> list[str]:
+    chosen = encoder or get_video_encoder()
+    if chosen == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p"]
+
+
+def audio_encode_args() -> list[str]:
+    return ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+
+
 def cut_clip(
     work_path: Path,
     start: float,
     end: float,
     output_path: Path,
+    *,
+    encoder: str | None = None,
 ) -> Path:
     """Cut `[start, end]` from `work.mp4` with `-ss` before `-i`, `-t`, and re-encode."""
     if not work_path.exists() or not work_path.is_file():
@@ -57,22 +113,8 @@ def cut_clip(
         "cfr",
         "-r",
         "30",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "20",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
+        *video_encode_args(encoder),
+        *audio_encode_args(),
         "-movflags",
         "+faststart",
         str(tmp_path),
@@ -109,6 +151,8 @@ def render_blurred_vertical(
     start: float,
     end: float,
     output_path: Path,
+    *,
+    encoder: str | None = None,
 ) -> Path:
     """Render `[start, end]` as 1080x1920 with full frame centered over a blurred copy."""
     if not work_path.exists() or not work_path.is_file():
@@ -138,22 +182,8 @@ def render_blurred_vertical(
         "[v]",
         "-map",
         "0:a:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-crf",
-        "20",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
+        *video_encode_args(encoder),
+        *audio_encode_args(),
         "-movflags",
         "+faststart",
         str(tmp_path),

@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.pipeline.ingest import probe_media
-from app.pipeline.render import RenderError, cut_clip, render_blurred_vertical
+from app.pipeline.render import (
+    RenderError,
+    audio_encode_args,
+    cut_clip,
+    detect_video_encoder,
+    render_blurred_vertical,
+    video_encode_args,
+)
 
 
 def _make_work_video(output: Path, duration: int = 7) -> Path:
@@ -98,3 +106,21 @@ def test_render_blurred_vertical_outputs_1080x1920(tmp_path: Path) -> None:
     assert info.audio_codec == "aac"
     assert info.duration == pytest.approx(2.0, abs=0.15)
     assert info.fps == pytest.approx(30.0, abs=0.5)
+
+
+def test_detect_video_encoder_and_encode_args() -> None:
+    def _nvenc_ok(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        assert kwargs.get("shell") is False
+        assert "h264_nvenc" in cmd
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    def _nvenc_fail(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            args=cmd, returncode=-1, stdout="", stderr="Cannot load nvcuda.dll"
+        )
+
+    assert detect_video_encoder(runner=_nvenc_ok) == "h264_nvenc"
+    assert detect_video_encoder(runner=_nvenc_fail) == "libx264"
+    assert "h264_nvenc" in video_encode_args("h264_nvenc")
+    assert "libx264" in video_encode_args("libx264")
+    assert "aac" in audio_encode_args()
