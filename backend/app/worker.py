@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import shutil
 import threading
 import time
@@ -54,6 +55,7 @@ from app.providers.youtube import (
 )
 
 PIPELINE_STAGES = ("get", "transcribe", "choose", "render", "thumbnails")
+logger = logging.getLogger(__name__)
 MAX_JOB_ATTEMPTS = 3
 INTERRUPTED_JOB_ERROR = (
     "Processing was interrupted 3 times and stopped. Click Retry to try again."
@@ -1010,6 +1012,7 @@ def run_worker_loop(
     target = engine or init_db(get_engine())
     recover_interrupted_jobs(target)
     processed = 0
+    last_post_check = 0.0
     try:
         while stop_event is None or not stop_event.is_set():
             did_work = run_once(target, handler=handler, deps=deps)
@@ -1018,6 +1021,13 @@ def run_worker_loop(
                 if max_jobs is not None and processed >= max_jobs:
                     break
                 continue
+            now_mono = time.monotonic()
+            if handler is None and (now_mono - last_post_check) >= 60.0:
+                last_post_check = now_mono
+                try:
+                    check_scheduled_posts(target, yt_client=(deps.youtube_client if deps else None))
+                except Exception:
+                    logger.warning("Scheduled YouTube status check failed.", exc_info=True)
             if stop_event is not None:
                 stop_event.wait(poll_interval)
             else:

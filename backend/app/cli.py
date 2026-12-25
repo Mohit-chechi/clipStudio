@@ -8,7 +8,8 @@ from pathlib import Path
 
 from app.auth import AuthError, create_user
 from app.config import VIDEOS_DIR, SettingsError, settings
-from app.db import get_engine, init_db
+from app.db import DB_PATH, get_engine, init_db
+from app.ops import backup_database, cleanup_old_sources, default_backup_path
 from app.pipeline.captions import (
     CAPTION_STYLES,
     CaptionPosition,
@@ -118,6 +119,27 @@ def _build_parser() -> argparse.ArgumentParser:
     create_user_parser.add_argument(
         "username",
         help="Username (3-32 chars: letters, numbers, '.', '_', '-')",
+    )
+
+    cleanup_parser = subparsers.add_parser(
+        "cleanup-sources",
+        help="Delete original source.* videos older than N days (default 7)",
+    )
+    cleanup_parser.add_argument("--days", type=int, default=7, help="Age threshold in days")
+    cleanup_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List matching source files without deleting them",
+    )
+
+    backup_parser = subparsers.add_parser(
+        "backup-db",
+        help="Create a safe WAL-consistent backup copy of data/app.db",
+    )
+    backup_parser.add_argument(
+        "--output",
+        default="",
+        help="Destination path for backup (default: data/backups/app-<timestamp>.db)",
     )
     return parser
 
@@ -349,6 +371,22 @@ def _cmd_create_user(username: str) -> int:
     return 0
 
 
+def _cmd_cleanup_sources(days: int, dry_run: bool) -> int:
+    removed = cleanup_old_sources(VIDEOS_DIR, max_age_days=days, dry_run=dry_run)
+    verb = "Would delete" if dry_run else "Deleted"
+    print(f"{verb} {len(removed)} source file(s) older than {days} day(s).")
+    for p in removed:
+        print(f"  {p}")
+    return 0
+
+
+def _cmd_backup_db(output: str) -> int:
+    dest = Path(output) if output.strip() else default_backup_path()
+    saved = backup_database(DB_PATH, dest)
+    print(f"Database backed up to: {saved}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -368,6 +406,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if args.command == "create-user":
             return _cmd_create_user(args.username)
+        if args.command == "cleanup-sources":
+            return _cmd_cleanup_sources(args.days, args.dry_run)
+        if args.command == "backup-db":
+            return _cmd_backup_db(args.output)
     except (
         AuthError,
         IngestError,
@@ -377,6 +419,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         RenderError,
         CropError,
         ThumbnailError,
+        FileNotFoundError,
+        ValueError,
     ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

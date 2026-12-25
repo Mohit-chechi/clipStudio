@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.auth import router as auth_router
 from app.api.clips import router as clips_router
@@ -13,7 +13,10 @@ from app.api.uploads import router as uploads_router
 from app.api.videos import router as videos_router
 from app.api.youtube import router as youtube_router
 from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
+from app.config import PROJECT_ROOT
 from app.db import init_db
+
+FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 
 
 @asynccontextmanager
@@ -91,3 +94,21 @@ async def require_csrf_header(
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa_fallback(full_path: str) -> Response:
+    """Serve built frontend files from `frontend/dist`, falling back to `index.html`."""
+    if full_path.startswith(("api/", "data/")) or full_path in ("api", "data"):
+        return error_response(404, "not_found", "Not found.")
+
+    dist_root = FRONTEND_DIST_DIR.resolve()
+    index_file = dist_root / "index.html"
+    if not index_file.exists():
+        return error_response(404, "frontend_not_built", "Frontend build not found.")
+
+    if full_path:
+        candidate = (dist_root / full_path).resolve()
+        if candidate.is_relative_to(dist_root) and candidate.is_file():
+            return FileResponse(candidate)
+    return FileResponse(index_file, media_type="text/html")

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 13 backend — **COMPLETE** (Steps 13.5 & 13.6: `videos.update` reschedule/cancel + scheduled-post status checker done)
-- **Next step:** Milestone 14 backend ops — change-password endpoint, 7-day source cleanup CLI, DB backup CLI, and serving built `frontend/dist` from FastAPI
+- **Current step:** Backend **COMPLETE** through Milestone 14 backend ops (`POST /api/password`, `cleanup-sources`, `backup-db`, SPA fallback, `start.ps1`, periodic post status check)
+- **Next step:** Pending live `.env` checks (Milestone 6 Quality Gate + live Gemini/Ollama + live YouTube OAuth/upload), then full **frontend redesign** from scratch (Milestones 8–14 UI)
 
 ## Done
 
@@ -92,7 +92,9 @@
 - **Milestone 13 backend: YouTube publishing** *(building backend-first before frontend redesign)*
   - **13.2 Connect & encrypted tokens:** Declared `cryptography==51.0.1` in `pyproject.toml`. Added `backend/app/providers/youtube.py` (`Fernet` `encrypt_token`/`decrypt_token`, `YOUTUBE_SCOPES` `youtube.upload` + `youtube.force-ssl`, offline `build_auth_url`, single-use user-bound `OAuthStateStore`, `YouTubeOAuthClient`) and `backend/app/api/youtube.py` (`GET /api/youtube/connect`, `/callback`, `/account`, `DELETE /api/youtube/account`), mounted in `main.py` + tests in `tests/test_api_youtube.py` (`3565845`). Live Google OAuth test remains pending `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_KEY`).
   - **13.3/13.4/13.7 Resumable upload & guards:** Added `start_resumable_upload()` (`privacyStatus="private"`, UTC `publishAt`) and `upload_file_resumable()` (8 MB chunks, HTTP 308 resume) to `providers/youtube.py`. Wired `_ensure_valid_access_token()` and `publish_post_job()` in `worker.py` (saves `upload_url` & `youtube_id`, refuses duplicate upload when `youtube_id` exists, sets `Reconnect YouTube` on `invalid_grant`) + tests in `tests/test_youtube_upload.py` (`75bad07`).
-  - **13.5/13.6 Update/cancel & check results:** Added `update_scheduled_video()` (`videos.update`, omits `publishAt` when cancelled so YouTube leaves the video private) and `get_video_status()` in `providers/youtube.py`, wired `PATCH /api/posts/{id}` + `POST /api/posts/{id}/publish` (blocks re-uploading when `youtube_id` exists) in `api/posts.py`, and added `check_scheduled_posts()` in `worker.py` + tests in `tests/test_youtube_upload.py`.
+  - **13.5/13.6 Update/cancel & check results:** Added `update_scheduled_video()` (`videos.update`, omits `publishAt` when cancelled so YouTube leaves the video private) and `get_video_status()` in `providers/youtube.py`, wired `PATCH /api/posts/{id}` + `POST /api/posts/{id}/publish` (blocks re-uploading when `youtube_id` exists) in `api/posts.py`, and added `check_scheduled_posts()` in `worker.py` + tests in `tests/test_youtube_upload.py` (`8525edb`).
+- **Milestone 14 backend ops**
+  - **14.1/14.2/14.7 Ops & SPA serving:** Added `backend/app/ops.py` (`cleanup_old_sources()` deleting only `source.*` older than N days inside valid 32-hex video folders; WAL-safe online `backup_database()` via `sqlite3.Connection.backup()`), `POST /api/password` (verifies current password, updates Argon2id hash, revokes other sessions), CLI commands `cleanup-sources` & `backup-db`, FastAPI SPA fallback (never hijacks `/api/` or `/data/`), periodic `check_scheduled_posts()` inside `run_worker_loop()`, and `start.ps1` (refreshes `PATH`, binds `127.0.0.1:8000`) + tests in `backend/tests/test_ops.py`.
 
 ## Known problems / open notes
 
