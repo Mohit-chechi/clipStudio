@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.pipeline.ingest import probe_media
-from app.pipeline.render import RenderError, cut_clip
+from app.pipeline.render import RenderError, cut_clip, render_blurred_vertical
 
 
 def _make_work_video(output: Path, duration: int = 7) -> Path:
@@ -79,3 +79,22 @@ def test_cut_clip_rejects_bad_inputs_and_cleans_up(tmp_path: Path) -> None:
         cut_clip(bad, 0.0, 1.0, tmp_path / "bad_out.mp4")
     assert exc_info.value.code == "cut_failed"
     assert not (tmp_path / "bad_out.tmp.mp4").exists()
+
+
+def test_render_blurred_vertical_outputs_1080x1920(tmp_path: Path) -> None:
+    work = _make_work_video(tmp_path / "work.mp4", duration=4)
+    out = tmp_path / "vertical.mp4"
+
+    result = render_blurred_vertical(work, 1.0, 3.0, out)
+
+    assert result == out
+    assert out.exists()
+    assert not (tmp_path / "vertical.tmp.mp4").exists()
+
+    info = probe_media(out)
+    assert info.width == 1080
+    assert info.height == 1920
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.duration == pytest.approx(2.0, abs=0.15)
+    assert info.fps == pytest.approx(30.0, abs=0.5)

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.1 (Part A: cut clip with `-ss` before `-i` and `-t`) done
-- **Next step:** Milestone 5 — Step 5.2 (Part A: 1080×1920 blurred-background vertical layout)
+- **Current step:** Milestone 5 — Step 5.2 (Part A: blurred-background 1080×1920 layout) done
+- **Next step:** Milestone 5 — Step 5.3 (Part A: encoder selection `h264_nvenc` / `libx264` + AAC, test Part A)
 
 ## Done
 
@@ -52,7 +52,8 @@
   - **4.8 Score:** Added `backend/app/pipeline/score.py` (exact guide formulas for `wpm_score`, `pause_score`, `pacing`, and `score`, clamped 0–100) + `select_clips()`, atomic `save_clips()`, `load_clips()` in `select.py` + `python -m app.cli select` + `tests/test_score.py` and end-to-end fake-provider test in `test_select.py` (`95661d2`).
   - **4.9 Backup (Ollama):** Implemented `OllamaClipProvider` (`/api/generate`, JSON schema `format`, shared prompt, `call_with_retries()`, plain unreachable error, stdlib `urllib.request`) + unit tests in `test_providers.py`. Confirmed Ollama is not installed on this laptop yet; live Gemini & Ollama checks remain pending setup (`c9e93e2`).
 - **Milestone 5: Vertical video and face tracking**
-  - **5.1 Cut (Part A):** Added `backend/app/pipeline/render.py` (`RenderError`, `cut_clip()` with `-ss` before `-i`, `-t`, CFR 30 fps `libx264`/AAC re-encode, atomic rename, `shell=False`) and 2 real FFmpeg tests in `backend/tests/test_render.py`.
+  - **5.1 Cut (Part A):** Added `backend/app/pipeline/render.py` (`RenderError`, `cut_clip()` with `-ss` before `-i`, `-t`, CFR 30 fps `libx264`/AAC re-encode, atomic rename, `shell=False`) and 2 real FFmpeg tests in `backend/tests/test_render.py` (`941efaa`).
+  - **5.2 Blurred background (Part A):** Added exact `BLURRED_VERTICAL_FILTER` and `render_blurred_vertical()` (1080×1920, centered full frame over blurred copy, `fps=30`, `yuv420p`, AAC audio) + real FFmpeg test + live clip rendered for `Me at the zoo`.
 
 ## Known problems / open notes
 
