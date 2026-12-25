@@ -9,21 +9,12 @@ from pydantic import ValidationError
 
 from app.config import settings
 from app.pipeline.transcribe import Sentence
-from app.providers.llm_base import ClipProposalList, LLMProviderError, ProposedClip
-
-
-def _format_basic_transcript(
-    sentences: Sequence[Sentence],
-    count: int,
-    length: tuple[int, int],
-) -> str:
-    min_s, max_s = length
-    lines = [f"[{s.id}] ({s.start:.1f}s) {s.text}" for s in sentences]
-    header = (
-        f"Pick up to {count} standalone clip moments lasting {min_s} to {max_s} seconds.\n"
-        "Use only sentence numbers from this list:\n"
-    )
-    return header + "\n".join(lines)
+from app.providers.llm_base import (
+    ClipProposalList,
+    LLMProviderError,
+    ProposedClip,
+    build_selection_prompt,
+)
 
 
 class GeminiClipProvider:
@@ -82,5 +73,5 @@ class GeminiClipProvider:
         count: int,
         length: tuple[int, int],
     ) -> list[ProposedClip]:
-        prompt = _format_basic_transcript(sentences, count, length)
+        prompt = build_selection_prompt(sentences, count, length)
         return self.generate_structured(prompt).clips

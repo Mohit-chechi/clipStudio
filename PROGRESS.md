@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 4 — Step 4.3 (`google-genai` structured JSON) implemented; awaiting user `.env` key for live test
-- **Next step:** Milestone 4 — Step 4.4 (Exact clip-selection prompt template)
+- **Current step:** Milestone 4 — Step 4.4 (Exact clip-selection prompt) done
+- **Next step:** Milestone 4 — Step 4.5 (Pydantic validation, retry once on error, backoff up to 5 tries on rate limits)
 
 ## Done
 
@@ -44,7 +44,8 @@
 - **Milestone 4: Find and score moments**
   - **4.1 One interface:** Added `backend/app/providers/__init__.py`, `llm_base.py` (`LENGTH_CHOICES`, `LLMProviderError`, `ProposedClip`, `ClipProvider`, `FakeClipProvider`, `get_clip_provider()`), `gemini.py` (`GeminiClipProvider`), `ollama.py` (`OllamaClipProvider`), and 4 unit tests in `backend/tests/test_providers.py` (`1cd4297`).
   - **4.2 Chunks:** Added `backend/app/pipeline/select.py` (`CHUNK_SECONDS = 720.0`, `CHUNK_OVERLAP_SECONDS = 60.0`, `chunk_sentences()`) preserving original sentence IDs, plus 4 unit tests in `backend/tests/test_select.py` (`1e6e9a4`).
-  - **4.3 Structured answer:** Installed `google-genai` (`3.12.0`, locked in `uv.lock`). Added `ClipProposalList` in `llm_base.py` and implemented `GeminiClipProvider.generate_structured()` using `response_mime_type="application/json"` and `response_schema=ClipProposalList` with the model from `.env`. Unit tests pass with fake client; live check pending user's `GEMINI_API_KEY` and `GEMINI_MODEL` in `M:\clipstudio\.env`.
+  - **4.3 Structured answer:** Installed `google-genai` (`3.12.0`, locked in `uv.lock`). Added `ClipProposalList` in `llm_base.py` and implemented `GeminiClipProvider.generate_structured()` using `response_mime_type="application/json"` and `response_schema=ClipProposalList` with the model from `.env`. Unit tests pass with fake client; live check pending user's `GEMINI_API_KEY` and `GEMINI_MODEL` in `M:\clipstudio\.env` (`1a6ee98`).
+  - **4.4 Selection prompt:** Added shared `PROMPT_TEMPLATE` and `build_selection_prompt()` (exact guide wording) in `llm_base.py`, wired `GeminiClipProvider.propose_clips()` to use it, and added prompt format tests in `test_providers.py`.
 
 ## Known problems / open notes
 
