@@ -29,6 +29,7 @@ YOUTUBE_UPLOAD_URL = (
     "https://www.googleapis.com/upload/youtube/v3/videos"
     "?uploadType=resumable&part=snippet,status"
 )
+YOUTUBE_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos"
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 OAUTH_STATE_TTL_SECONDS = 600.0
 
@@ -396,3 +397,73 @@ class YouTubeOAuthClient:
             "upload_incomplete",
             "YouTube upload stopped before finishing. Retry to resume.",
         )
+
+    def update_scheduled_video(
+        self,
+        *,
+        access_token: str,
+        youtube_id: str,
+        title: str,
+        description: str,
+        made_for_kids: bool,
+        publish_at_utc: str | None,
+        timeout: float = 20.0,
+    ) -> None:
+        """Update metadata/schedule via `videos.update`; omitting publishAt leaves it private."""
+        status_payload: dict[str, Any] = {
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": bool(made_for_kids),
+        }
+        if publish_at_utc:
+            dt = datetime.fromisoformat(publish_at_utc).astimezone(UTC)
+            status_payload["publishAt"] = dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        payload = {
+            "id": youtube_id,
+            "snippet": {
+                "title": title[:100],
+                "description": description[:5000],
+                "categoryId": "22",
+            },
+            "status": status_payload,
+        }
+        req = urllib.request.Request(
+            f"{YOUTUBE_VIDEOS_URL}?part=snippet,status",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            method="PUT",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout):
+                return
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            if exc.code == 401 or "invalid_grant" in raw:
+                raise YouTubeError("invalid_grant", "Reconnect YouTube") from exc
+            raise YouTubeError(
+                "youtube_update_failed",
+                "Could not update the scheduled YouTube post.",
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise YouTubeError(
+                "youtube_unreachable",
+                "Could not reach YouTube right now. Please try again.",
+            ) from exc
+
+    def get_video_status(
+        self,
+        *,
+        access_token: str,
+        youtube_id: str,
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        """Fetch YouTube `status` object for a previously uploaded video."""
+        query = urllib.parse.urlencode({"part": "status", "id": youtube_id})
+        data = _http_json_get(f"{YOUTUBE_VIDEOS_URL}?{query}", access_token, timeout=timeout)
+        items = data.get("items") or []
+        if not items or not isinstance(items[0], dict):
+            return {"uploadStatus": "deleted"}
+        return dict(items[0].get("status") or {})

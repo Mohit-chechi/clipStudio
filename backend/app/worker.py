@@ -844,6 +844,108 @@ def publish_post_job(
             db.commit()
 
 
+def check_scheduled_posts(
+    engine: Engine,
+    *,
+    yt_client: Any | None = None,
+    now_utc: datetime | None = None,
+) -> int:
+    """Check due scheduled posts on YouTube and mark them posted or failed."""
+    client = yt_client or YouTubeOAuthClient()
+    cutoff = now_utc or datetime.now(UTC)
+    updated = 0
+    with DBSession(engine) as db:
+        scheduled = list(
+            db.exec(
+                select(Post).where(
+                    Post.status == "scheduled",
+                    Post.youtube_id.is_not(None),  # type: ignore[union-attr]
+                )
+            ).all()
+        )
+        due: list[tuple[str, str, str]] = []
+        for post in scheduled:
+            if not post.publish_at or not post.youtube_id:
+                continue
+            try:
+                pub_dt = datetime.fromisoformat(post.publish_at).astimezone(UTC)
+            except ValueError:
+                continue
+            if pub_dt <= cutoff:
+                due.append((post.id, post.user_id, post.youtube_id))
+
+    for post_id, user_id, youtube_id in due:
+        with DBSession(engine) as db:
+            acct = db.get(YouTubeAccount, user_id)
+            if acct is None:
+                p = db.get(Post, post_id)
+                if p is not None:
+                    p.error = "Reconnect YouTube"
+                    db.add(p)
+                    db.commit()
+                    updated += 1
+                continue
+            acct_data = (
+                acct.user_id,
+                acct.token_expires_at,
+                acct.encrypted_access_token,
+                acct.encrypted_refresh_token,
+            )
+
+        try:
+            access_token = _ensure_valid_access_token(
+                engine,
+                user_id=acct_data[0],
+                token_expires_at=acct_data[1],
+                encrypted_access_token=acct_data[2],
+                encrypted_refresh_token=acct_data[3],
+                yt_client=client,
+            )
+            status = client.get_video_status(
+                access_token=access_token,
+                youtube_id=youtube_id,
+            )
+        except (YouTubeError, SettingsError) as exc:
+            with DBSession(engine) as db:
+                p = db.get(Post, post_id)
+                if p is not None:
+                    p.error = (
+                        "Reconnect YouTube"
+                        if isinstance(exc, YouTubeError) and exc.code == "invalid_grant"
+                        else str(exc)
+                    )
+                    db.add(p)
+                    db.commit()
+                    updated += 1
+            continue
+
+        privacy = str(status.get("privacyStatus") or "")
+        upload_status = str(status.get("uploadStatus") or "")
+        with DBSession(engine) as db:
+            p = db.get(Post, post_id)
+            if p is None:
+                continue
+            if privacy == "public":
+                p.status = "posted"
+                p.error = None
+                db.add(p)
+                db.commit()
+                updated += 1
+            elif upload_status in ("failed", "rejected", "deleted"):
+                p.status = "failed"
+                reason = status.get("failureReason") or status.get("rejectionReason")
+                p.error = (
+                    f"YouTube could not publish this video ({reason})."
+                    if reason
+                    else "YouTube could not publish this video."
+                )
+                db.add(p)
+                db.commit()
+                updated += 1
+
+    return updated
+
+
 def default_job_handler(
     engine: Engine,
     job: Job,

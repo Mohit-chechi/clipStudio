@@ -3,13 +3,16 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 from sqlmodel import Session as DBSession
 
-from app.auth import create_user
-from app.db import create_db_engine, init_db
+from app.api import youtube as youtube_api
+from app.auth import CSRF_HEADER_NAME, create_user, login_rate_limiter
+from app.db import create_db_engine, get_engine, init_db
+from app.main import app
 from app.models import Clip, Job, Post, Video, YouTubeAccount
 from app.providers.youtube import TokenBundle, YouTubeError, encrypt_token
-from app.worker import WorkerDeps, run_once
+from app.worker import WorkerDeps, check_scheduled_posts, run_once
 
 
 class _FakeYouTubeUploader:
@@ -180,4 +183,132 @@ def test_publish_post_marks_reconnect_on_invalid_grant(
             p = db.get(Post, post_id)
             assert p is not None and p.status == "failed" and p.error == "Reconnect YouTube"
     finally:
+        engine.dispose()
+
+
+def test_update_cancel_and_check_scheduled_posts(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from app import worker as worker_mod
+
+    monkeypatch.setattr(worker_mod.settings, "google_client_id", "cid")
+    monkeypatch.setattr(worker_mod.settings, "google_client_secret", "csecret")
+    monkeypatch.setattr(worker_mod.settings, "token_key", "tok-key")
+
+    class _FakeUpdateAndStatusClient:
+        def __init__(self) -> None:
+            self.updates: list[dict] = []
+            self.statuses: dict[str, dict] = {}
+
+        def update_scheduled_video(self, **kwargs) -> None:
+            self.updates.append(kwargs)
+
+        def get_video_status(self, *, youtube_id: str, **_kw) -> dict:
+            return self.statuses[youtube_id]
+
+    engine = create_db_engine(tmp_path / "app.db")
+    init_db(engine)
+    fake = _FakeUpdateAndStatusClient()
+    app.dependency_overrides[get_engine] = lambda: engine
+    app.dependency_overrides[youtube_api.get_youtube_oauth_client] = lambda: fake
+    login_rate_limiter.reset()
+    try:
+        user = create_user(engine, "alice", "password-1")
+        past = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+        with DBSession(engine) as db:
+            video = Video(
+                user_id=user.id,
+                source_type="upload",
+                title="YT",
+                status="ready",
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            clip = Clip(
+                video_id=video.id,
+                start=0.0,
+                end=30.0,
+                headline="H",
+                file_path=f"{video.id}/clips/c1/clip.mp4",
+            )
+            db.add(clip)
+            db.flush()
+            acct = YouTubeAccount(
+                user_id=user.id,
+                channel_name="Alice",
+                encrypted_access_token=encrypt_token("tok", "tok-key"),
+                encrypted_refresh_token=encrypt_token("ref", "tok-key"),
+                token_expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            )
+            p_cancel = Post(
+                clip_id=clip.id,
+                user_id=user.id,
+                title="Cancel Me",
+                publish_at=(datetime.now(UTC) + timedelta(hours=2)).isoformat(),
+                status="scheduled",
+                youtube_id="yt_cancel",
+            )
+            p_pub = Post(
+                clip_id=clip.id,
+                user_id=user.id,
+                title="Now Public",
+                publish_at=past,
+                status="scheduled",
+                youtube_id="yt_pub",
+            )
+            p_fail = Post(
+                clip_id=clip.id,
+                user_id=user.id,
+                title="Rejected",
+                publish_at=past,
+                status="scheduled",
+                youtube_id="yt_fail",
+            )
+            db.add_all([acct, p_cancel, p_pub, p_fail])
+            db.commit()
+            cancel_id, pub_id, fail_id = p_cancel.id, p_pub.id, p_fail.id
+
+        # Cancelling via PATCH calls videos.update with publish_at_utc=None (stays private!).
+        client = TestClient(app)
+        csrf = {CSRF_HEADER_NAME: "1"}
+        assert (
+            client.post(
+                "/api/login",
+                json={"username": "alice", "password": "password-1"},
+                headers=csrf,
+            ).status_code
+            == 200
+        )
+        r_cancel = client.patch(
+            f"/api/posts/{cancel_id}",
+            json={"status": "cancelled"},
+            headers=csrf,
+        )
+        assert r_cancel.status_code == 200
+        assert r_cancel.json()["post"]["status"] == "cancelled"
+        assert r_cancel.json()["post"]["publish_at"] is None
+        assert len(fake.updates) == 1
+        assert fake.updates[0]["youtube_id"] == "yt_cancel"
+        assert fake.updates[0]["publish_at_utc"] is None
+
+        # Duplicate publish queue rejected when youtube_id exists.
+        assert client.post(f"/api/posts/{pub_id}/publish", headers=csrf).status_code == 400
+
+        # check_scheduled_posts marks public -> posted and rejected -> failed.
+        fake.statuses = {
+            "yt_pub": {"privacyStatus": "public", "uploadStatus": "processed"},
+            "yt_fail": {"privacyStatus": "private", "uploadStatus": "rejected", "rejectionReason": "copyright"},
+        }
+        assert check_scheduled_posts(engine, yt_client=fake) == 2
+
+        with DBSession(engine) as db:
+            assert db.get(Post, pub_id).status == "posted"
+            f_row = db.get(Post, fail_id)
+            assert f_row.status == "failed"
+            assert "copyright" in (f_row.error or "")
+    finally:
+        login_rate_limiter.reset()
+        app.dependency_overrides.clear()
         engine.dispose()

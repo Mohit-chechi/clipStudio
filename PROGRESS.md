@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 13 backend — Steps 13.3, 13.4 & 13.7 (YouTube resumable upload, no-double-post guard, `invalid_grant` reconnect handling) done
-- **Next step:** Milestone 13 backend — Steps 13.5 & 13.6 (`videos.update` reschedule/cancel leaving private + post-publish result check)
+- **Current step:** Milestone 13 backend — **COMPLETE** (Steps 13.5 & 13.6: `videos.update` reschedule/cancel + scheduled-post status checker done)
+- **Next step:** Milestone 14 backend ops — change-password endpoint, 7-day source cleanup CLI, DB backup CLI, and serving built `frontend/dist` from FastAPI
 
 ## Done
 
@@ -91,7 +91,8 @@
   - **7.12 Video delivery:** Added streaming `serve_range_file()` (`200`, `206 Partial Content` bounded/open/suffix ranges, `416` invalid ranges, `Accept-Ranges: bytes`, `Cache-Control: private, no-cache`) in `api/deps.py`, plus `GET /api/videos/{id}/preview`, `GET /api/clips/{id}/file`, `GET /api/clips/{id}/srt`, and `GET /api/clips/{id}/thumbnail` (all ownership-checked with `?download=1` safe filenames, no static `/data/` exposure) + tests in `tests/test_media_delivery.py` (`757c861`).
 - **Milestone 13 backend: YouTube publishing** *(building backend-first before frontend redesign)*
   - **13.2 Connect & encrypted tokens:** Declared `cryptography==51.0.1` in `pyproject.toml`. Added `backend/app/providers/youtube.py` (`Fernet` `encrypt_token`/`decrypt_token`, `YOUTUBE_SCOPES` `youtube.upload` + `youtube.force-ssl`, offline `build_auth_url`, single-use user-bound `OAuthStateStore`, `YouTubeOAuthClient`) and `backend/app/api/youtube.py` (`GET /api/youtube/connect`, `/callback`, `/account`, `DELETE /api/youtube/account`), mounted in `main.py` + tests in `tests/test_api_youtube.py` (`3565845`). Live Google OAuth test remains pending `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_KEY`).
-  - **13.3/13.4/13.7 Resumable upload & guards:** Added `start_resumable_upload()` (`privacyStatus="private"`, UTC `publishAt`) and `upload_file_resumable()` (8 MB chunks, HTTP 308 resume) to `providers/youtube.py`. Wired `_ensure_valid_access_token()` and `publish_post_job()` in `worker.py` (saves `upload_url` & `youtube_id`, refuses duplicate upload when `youtube_id` exists, sets `Reconnect YouTube` on `invalid_grant`) + tests in `tests/test_youtube_upload.py`.
+  - **13.3/13.4/13.7 Resumable upload & guards:** Added `start_resumable_upload()` (`privacyStatus="private"`, UTC `publishAt`) and `upload_file_resumable()` (8 MB chunks, HTTP 308 resume) to `providers/youtube.py`. Wired `_ensure_valid_access_token()` and `publish_post_job()` in `worker.py` (saves `upload_url` & `youtube_id`, refuses duplicate upload when `youtube_id` exists, sets `Reconnect YouTube` on `invalid_grant`) + tests in `tests/test_youtube_upload.py` (`75bad07`).
+  - **13.5/13.6 Update/cancel & check results:** Added `update_scheduled_video()` (`videos.update`, omits `publishAt` when cancelled so YouTube leaves the video private) and `get_video_status()` in `providers/youtube.py`, wired `PATCH /api/posts/{id}` + `POST /api/posts/{id}/publish` (blocks re-uploading when `youtube_id` exists) in `api/posts.py`, and added `check_scheduled_posts()` in `worker.py` + tests in `tests/test_youtube_upload.py`.
 
 ## Known problems / open notes
 

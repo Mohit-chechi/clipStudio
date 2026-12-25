@@ -11,9 +11,14 @@ from sqlmodel import select
 
 from app.api.clips import get_owned_clip
 from app.api.deps import http_error, not_found
+from app.api.videos import _serialize_job
+from app.api.youtube import get_youtube_oauth_client
 from app.auth import get_current_user
+from app.config import SettingsError
 from app.db import get_engine
-from app.models import Post, User
+from app.models import Clip, Job, Post, User, YouTubeAccount
+from app.providers.youtube import YouTubeError, YouTubeOAuthClient
+from app.worker import _ensure_valid_access_token
 
 router = APIRouter(prefix="/api/posts", tags=["posts"])
 
@@ -124,6 +129,7 @@ def patch_post(
     payload: PatchPostRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     engine: Annotated[Engine, Depends(get_engine)],
+    yt_client: Annotated[YouTubeOAuthClient, Depends(get_youtube_oauth_client)],
 ) -> dict[str, Any]:
     with DBSession(engine) as db:
         post = db.exec(
@@ -134,21 +140,109 @@ def patch_post(
         if post.status == "posted":
             raise http_error(400, "already_posted", "Posted videos cannot be changed here.")
 
-        if payload.title is not None:
-            post.title = payload.title.strip()
-        if payload.description is not None:
-            post.description = payload.description
-        if payload.made_for_kids is not None:
-            post.made_for_kids = payload.made_for_kids
-        if payload.publish_at is not None:
-            post.publish_at = _parse_and_validate_publish_at(payload.publish_at)
-        if payload.status is not None:
-            post.status = payload.status
+        new_title = post.title if payload.title is None else payload.title.strip()
+        new_desc = post.description if payload.description is None else payload.description
+        new_kids = post.made_for_kids if payload.made_for_kids is None else payload.made_for_kids
+        new_publish_at = (
+            post.publish_at
+            if payload.publish_at is None
+            else _parse_and_validate_publish_at(payload.publish_at)
+        )
+        new_status = post.status if payload.status is None else payload.status
+        youtube_id = post.youtube_id
+        acct = db.get(YouTubeAccount, current_user.id) if youtube_id else None
+        acct_data = (
+            (
+                acct.user_id,
+                acct.token_expires_at,
+                acct.encrypted_access_token,
+                acct.encrypted_refresh_token,
+            )
+            if acct is not None
+            else None
+        )
 
+    if youtube_id:
+        if acct_data is None:
+            raise http_error(400, "reconnect_required", "Reconnect YouTube")
+        # Cancelling omits publishAt so YouTube leaves the video private.
+        yt_publish_at = None if new_status == "cancelled" else new_publish_at
+        try:
+            access_token = _ensure_valid_access_token(
+                engine,
+                user_id=acct_data[0],
+                token_expires_at=acct_data[1],
+                encrypted_access_token=acct_data[2],
+                encrypted_refresh_token=acct_data[3],
+                yt_client=yt_client,
+            )
+            yt_client.update_scheduled_video(
+                access_token=access_token,
+                youtube_id=youtube_id,
+                title=new_title,
+                description=new_desc,
+                made_for_kids=new_kids,
+                publish_at_utc=yt_publish_at,
+            )
+        except (YouTubeError, SettingsError) as exc:
+            msg = (
+                "Reconnect YouTube"
+                if isinstance(exc, YouTubeError) and exc.code == "invalid_grant"
+                else str(exc)
+            )
+            raise http_error(400, "youtube_update_failed", msg) from exc
+
+    with DBSession(engine) as db:
+        post = db.exec(
+            select(Post).where(Post.id == post_id, Post.user_id == current_user.id)
+        ).first()
+        if post is None:
+            raise not_found("Scheduled post was not found.")
+        post.title = new_title
+        post.description = new_desc
+        post.made_for_kids = new_kids
+        post.publish_at = None if new_status == "cancelled" else new_publish_at
+        post.status = new_status
+        post.error = None
         db.add(post)
         db.commit()
         db.refresh(post)
         return {"post": _serialize_post(post)}
+
+
+@router.post("/{post_id}/publish", status_code=202)
+def queue_post_publish(
+    post_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        post = db.exec(
+            select(Post).where(Post.id == post_id, Post.user_id == current_user.id)
+        ).first()
+        if post is None:
+            raise not_found("Scheduled post was not found.")
+        if post.youtube_id:
+            raise http_error(
+                400,
+                "already_uploaded",
+                "This post has already been uploaded to YouTube.",
+            )
+        clip = db.get(Clip, post.clip_id)
+        if clip is None or not clip.file_path:
+            raise http_error(400, "clip_not_ready", "Render this clip before scheduling.")
+        job = Job(
+            video_id=clip.video_id,
+            clip_id=clip.id,
+            type="publish_post",
+            stage="upload",
+            status="queued",
+            progress=0,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return {"job": _serialize_job(job)}
 
 
 @router.delete("/{post_id}")
