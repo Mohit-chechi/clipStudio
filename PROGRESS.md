@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.1 (Folders and git) done
-- **Next step:** Milestone 1 — Step 1.2 (Backend: `uv init` and core dependencies in `backend/`)
+- **Current step:** Milestone 1 — Step 1.2 (Backend setup with `uv`) done
+- **Next step:** Milestone 1 — Step 1.3 (`config.py` reads `.env` and validates required settings)
 
 ## Done
 
@@ -14,7 +14,8 @@
   - **0.4 Test the graphics encoder:** `h264_nvenc` failed (`Cannot load nvcuda.dll`, exit `-1`). `libx264` fallback passed (90 frames / 3s at 720p in 0.36s, `7.94x`).
   - **0.5 Choose the plan:** Checked CPU (`i5-12500H`, 12 cores / 16 threads) and confirmed `h264_qsv` also works (`2.34x`). Proposed Plan A (CPU `int8`, `small.en`, `libx264`, Gemini primary, `M:\clipstudio`) vs Plan B (`large-v3-turbo` on CPU) vs Plan C (pause). User replied `NEXT`, so Plan A is tentatively set in `.env.example` and remains easy to change before Milestone 3.
 - **Milestone 1: Project skeleton and design**
-  - **1.1 Folders and git:** Created folder layout (`backend/`, `frontend/`, `data/`), `.gitignore`, `.env.example`, `CLAUDE.md`, `PROGRESS.md`, and git repo.
+  - **1.1 Folders and git:** Created folder layout (`backend/`, `frontend/`, `data/`), `.gitignore`, `.env.example`, `CLAUDE.md`, `PROGRESS.md`, and git repo (`460cd5a`).
+  - **1.2 Backend:** Initialized `backend/` with `uv init --bare --no-package --vcs none --python 3.11 --name clipstudio-backend`, pinned `.python-version` to `3.11`, installed `fastapi` (`0.168.4`), `uvicorn[standard]` (`0.58.0`), `sqlmodel` (`0.0.51`), `pydantic-settings` (`2.16.4`), and dev tools `pytest` (`9.2.0`), `ruff` (`0.17.8`), `httpx` (`0.29.0`). Locked in `backend/uv.lock`.
 
 ## Known problems / open notes
 
