@@ -5,15 +5,20 @@ import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlmodel import Session as DBSession
 from sqlmodel import select
 
-from app.api.deps import get_videos_dir, http_error, not_found
-from app.api.videos import _serialize_clip, _serialize_job
+from app.api.deps import get_videos_dir, http_error, not_found, serve_range_file
+from app.api.videos import (
+    _resolve_under_base,
+    _serialize_clip,
+    _serialize_job,
+    safe_filename_slug,
+)
 from app.auth import get_current_user
 from app.db import get_engine
 from app.models import Clip, Job, User, Video
@@ -237,3 +242,62 @@ def generate_clip_thumbnail(
         db.commit()
         db.refresh(db_clip)
         return {"clip": _serialize_clip(db_clip)}
+
+
+@router.get("/{clip_id}/file")
+def stream_clip_file(
+    clip_id: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+    download: bool = False,
+) -> Response:
+    clip, _video = get_owned_clip(engine, clip_id, current_user.id)
+    file_path = _resolve_under_base(videos_dir, clip.file_path)
+    if file_path is None:
+        raise not_found("Rendered clip video is not ready yet.")
+    name = f"{safe_filename_slug(clip.headline, fallback='clip')}.mp4" if download else None
+    return serve_range_file(file_path, request, media_type="video/mp4", download_name=name)
+
+
+@router.get("/{clip_id}/srt")
+def get_clip_srt(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+    download: bool = False,
+) -> FileResponse:
+    clip, _video = get_owned_clip(engine, clip_id, current_user.id)
+    srt_path = _resolve_under_base(videos_dir, clip.srt_path)
+    if srt_path is None:
+        raise not_found("Subtitle file is not ready yet.")
+    filename = f"{safe_filename_slug(clip.headline, fallback='clip')}.srt" if download else None
+    return FileResponse(
+        srt_path,
+        media_type="application/x-subrip; charset=utf-8",
+        filename=filename,
+        headers={"Cache-Control": "private, no-cache"},
+    )
+
+
+@router.get("/{clip_id}/thumbnail")
+def get_clip_thumbnail(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+    download: bool = False,
+) -> FileResponse:
+    clip, _video = get_owned_clip(engine, clip_id, current_user.id)
+    thumb_path = _resolve_under_base(videos_dir, clip.thumb_path)
+    if thumb_path is None:
+        raise not_found("Thumbnail is not ready yet.")
+    filename = f"{safe_filename_slug(clip.headline, fallback='thumbnail')}.jpg" if download else None
+    return FileResponse(
+        thumb_path,
+        media_type="image/jpeg",
+        filename=filename,
+        headers={"Cache-Control": "private, no-cache"},
+    )

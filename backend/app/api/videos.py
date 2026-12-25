@@ -9,15 +9,15 @@ import zipfile
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlmodel import Session as DBSession
 from sqlmodel import select
 from starlette.background import BackgroundTask
 
-from app.api.deps import get_videos_dir, http_error, not_found
+from app.api.deps import get_videos_dir, http_error, not_found, serve_range_file
 from app.auth import get_current_user
 from app.db import get_engine
 from app.models import Clip, Job, User, Video
@@ -360,6 +360,21 @@ def get_video_transcript(
             for s in sentences
         ],
     }
+
+
+@router.get("/{video_id}/preview")
+def stream_video_preview(
+    video_id: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> Response:
+    video = get_owned_video(engine, video_id, current_user.id)
+    preview_path = _resolve_under_base(videos_dir, f"{video.id}/preview.mp4")
+    if preview_path is None:
+        raise not_found("Preview video is not ready yet.")
+    return serve_range_file(preview_path, request, media_type="video/mp4")
 
 
 @router.post("/{video_id}/export")
