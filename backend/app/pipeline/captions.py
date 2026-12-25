@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,15 @@ MAX_CAPTION_CHARS = 20
 CAPTION_PAUSE_SECONDS = 0.5
 PLAY_RES_X = 1080
 PLAY_RES_Y = 1920
+CAPTION_SAFE_MARGIN_X = 90
+CAPTION_MARGIN_BOTTOM = 420
+HEADLINE_MARGIN_TOP = 220
+HEADLINE_FONT_NAME = "Montserrat ExtraBold"
+HEADLINE_FONT_SIZE = 58
+HEADLINE_OUTLINE = 6
+HEADLINE_SHADOW = 2
+MAX_HEADLINE_LINES = 2
+HEADLINE_MAX_CHARS_PER_LINE = 24
 ASS_YELLOW = "&H000AD6FF&"  # #FFD60A in ASS BGR order
 ASS_CYAN = "&H00C8B832&"    # #32B8C8 in ASS BGR order
 ASS_WHITE = "&H00FFFFFF&"
@@ -20,6 +30,11 @@ ASS_DARK_BOX = "&H40101010&"
 _BREAK_PUNCT = (".", ",", "?", "!", ";", ":")
 
 CaptionStyle = Literal["bold_pop", "boxed", "clean"]
+CaptionPosition = Literal["lower", "middle"]
+_POSITION_LAYOUT: dict[CaptionPosition, tuple[int, int]] = {
+    "lower": (2, CAPTION_MARGIN_BOTTOM),  # bottom-center, ~420 px above bottom
+    "middle": (5, 0),                     # middle-center
+}
 
 
 @dataclass(frozen=True)
@@ -158,19 +173,61 @@ def _escape_ass_text(text: str) -> str:
     )
 
 
+def wrap_headline(
+    text: str,
+    *,
+    max_chars_per_line: int = HEADLINE_MAX_CHARS_PER_LINE,
+    max_lines: int = MAX_HEADLINE_LINES,
+) -> list[str]:
+    """Escape and wrap a top headline to at most `max_lines` lines."""
+    if max_chars_per_line < 4 or max_lines < 1:
+        raise ValueError("Headline limits must allow at least 1 line of 4+ chars.")
+    cleaned = " ".join(_escape_ass_text(text).split())
+    if not cleaned:
+        return []
+
+    wrapped = textwrap.wrap(
+        cleaned,
+        width=max_chars_per_line,
+        break_long_words=True,
+        break_on_hyphens=False,
+    )
+    if len(wrapped) <= max_lines:
+        return wrapped
+
+    kept = wrapped[: max_lines - 1]
+    remaining = " ".join(wrapped[max_lines - 1 :])
+    limit = max_chars_per_line - 3
+    last_line = remaining[:limit].rstrip()
+    if " " in last_line:
+        word_cut = last_line.rsplit(" ", 1)[0].rstrip()
+        if word_cut:
+            last_line = word_cut
+    kept.append(f"{last_line}...")
+    return kept
+
+
 def build_ass_content(
     words: Sequence[Word],
     clip_start: float,
     clip_end: float,
     *,
     style: CaptionStyle = "bold_pop",
+    caption_position: CaptionPosition = "lower",
+    headline: str | None = None,
     highlight_color: str | None = None,
 ) -> str:
     """Build 1080x1920 ASS content with one timed Dialogue line per spoken word."""
     if style not in CAPTION_STYLES:
         raise ValueError(f"Unknown caption style: {style}")
+    if caption_position not in _POSITION_LAYOUT:
+        raise ValueError(f"Unknown caption position: {caption_position}")
     spec = CAPTION_STYLES[style]
+    alignment, margin_v = _POSITION_LAYOUT[caption_position]
     active_color = highlight_color or spec.highlight_color
+    headline_lines = wrap_headline(headline) if headline else []
+    clip_duration = max(0.0, clip_end - clip_start)
+    include_headline = bool(headline_lines) and clip_duration > 0
 
     clip_words = [
         w for w in words if w.end > clip_start and w.start < clip_end
@@ -196,12 +253,31 @@ def build_ass_content(
             f"Style: Default,{spec.font_name},{spec.font_size},{spec.primary_color},"
             f"{active_color},{spec.outline_color},{spec.back_color},"
             f"{spec.bold},0,0,0,100,100,0,0,{spec.border_style},{spec.outline},"
-            f"{spec.shadow},2,90,90,420,1"
+            f"{spec.shadow},{alignment},{CAPTION_SAFE_MARGIN_X},"
+            f"{CAPTION_SAFE_MARGIN_X},{margin_v},1"
         ),
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+    if include_headline:
+        lines.append(
+            f"Style: Headline,{HEADLINE_FONT_NAME},{HEADLINE_FONT_SIZE},"
+            f"{ASS_WHITE},{ASS_WHITE},{ASS_BLACK},&H80000000&,"
+            f"0,0,0,0,100,100,0,0,1,{HEADLINE_OUTLINE},{HEADLINE_SHADOW},"
+            f"8,{CAPTION_SAFE_MARGIN_X},{CAPTION_SAFE_MARGIN_X},"
+            f"{HEADLINE_MARGIN_TOP},1"
+        )
+    lines.extend(
+        [
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ]
+    )
+    if include_headline:
+        headline_ass = r"\N".join(headline_lines)
+        lines.append(
+            f"Dialogue: 1,0:00:00.00,{format_ass_time(clip_duration)},"
+            f"Headline,,0,0,0,,{headline_ass}"
+        )
 
     for group in groups:
         safe_tokens = [_escape_ass_text(w.text) for w in group.words]
@@ -235,11 +311,20 @@ def write_ass_captions(
     output_path: Path,
     *,
     style: CaptionStyle = "bold_pop",
+    caption_position: CaptionPosition = "lower",
+    headline: str | None = None,
 ) -> Path:
     """Atomically write ASS captions for `[clip_start, clip_end]` starting at zero."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
-    content = build_ass_content(words, clip_start, clip_end, style=style)
+    content = build_ass_content(
+        words,
+        clip_start,
+        clip_end,
+        style=style,
+        caption_position=caption_position,
+        headline=headline,
+    )
     try:
         tmp_path.write_text(content, encoding="utf-8-sig")
         tmp_path.replace(output_path)

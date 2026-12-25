@@ -12,6 +12,7 @@ from app.pipeline.captions import (
     build_ass_content,
     format_ass_time,
     group_caption_words,
+    wrap_headline,
     write_ass_captions,
 )
 from app.pipeline.transcribe import Word
@@ -118,3 +119,57 @@ def test_three_caption_styles_bold_pop_boxed_clean() -> None:
     assert set(CAPTION_STYLES.keys()) == {"bold_pop", "boxed", "clean"}
     with pytest.raises(ValueError, match="Unknown caption style"):
         build_ass_content(words, 0.0, 1.0, style="neon")  # type: ignore[arg-type]
+
+
+def test_safe_area_positions_and_headline_max_two_lines(tmp_path: Path) -> None:
+    words = [_w(0, 10.2, 10.6, "Hello")]
+
+    # Lower safe area (default): bottom-center, 90px sides, 420px bottom.
+    lower = build_ass_content(words, 10.0, 15.0, headline="  ")
+    assert ",2,90,90,420,1" in lower
+    assert "Style: Headline," not in lower
+
+    # Middle position: middle-center, 90px sides, 0 vertical margin.
+    middle = build_ass_content(words, 10.0, 15.0, caption_position="middle")
+    assert ",5,90,90,0,1" in middle
+
+    with pytest.raises(ValueError, match="Unknown caption position"):
+        build_ass_content(words, 0.0, 1.0, caption_position="top")  # type: ignore[arg-type]
+
+    # Headline wrapping & escaping (at most 2 lines).
+    assert wrap_headline("   ") == []
+    assert wrap_headline("Short hook") == ["Short hook"]
+    two_lines = wrap_headline("Why most people quit way too early")
+    assert len(two_lines) == 2
+    assert all(len(line) <= 24 for line in two_lines)
+
+    long_lines = wrap_headline(
+        "This headline is definitely far too long to fit cleanly inside two short lines"
+    )
+    assert len(long_lines) == 2
+    assert long_lines[1].endswith("...")
+    assert all(len(line) <= 24 for line in long_lines)
+
+    escaped = wrap_headline("Line1\n{trick} \\ win")
+    assert escaped == ["Line1 (trick) / win"]
+
+    out_path = tmp_path / "headline.ass"
+    write_ass_captions(
+        words,
+        10.0,
+        15.0,
+        out_path,
+        caption_position="middle",
+        headline="Why most people quit way too early",
+    )
+    content = out_path.read_text(encoding="utf-8-sig")
+    assert ",5,90,90,0,1" in content
+    assert "Style: Headline,Montserrat ExtraBold,58," in content
+    assert ",8,90,90,220,1" in content
+    headline_lines = [
+        line for line in content.splitlines() if line.startswith("Dialogue: 1,")
+    ]
+    assert len(headline_lines) == 1
+    assert "0:00:00.00,0:00:05.00,Headline,,0,0,0,," in headline_lines[0]
+    assert r"\N" in headline_lines[0]
+    assert headline_lines[0].count(r"\N") == 1
