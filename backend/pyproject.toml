@@ -8,6 +8,7 @@ dependencies = [
     "google-genai>=3.12.0",
     "opencv-python-headless>=5.1.0.95",
     "pydantic-settings>=2.16.4",
+    "scenedetect>=0.7.4",
     "sqlmodel>=0.0.51",
     "uvicorn[standard]>=0.58.0",
     "yt-dlp[default]>=2026.12.12",

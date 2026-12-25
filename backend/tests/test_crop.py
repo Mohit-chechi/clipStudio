@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from app.pipeline.crop import (
     YUNET_MODEL_PATH,
     CropError,
+    detect_shots,
     load_yunet_detector,
     validate_yunet_model,
 )
@@ -32,3 +34,75 @@ def test_real_yunet_model_loads_in_opencv() -> None:
     assert path.stat().st_size > 200_000
     detector = load_yunet_detector((320, 320))
     assert detector is not None
+
+
+def test_detect_shots_finds_hard_cut_and_single_shot(tmp_path: Path) -> None:
+    # 2s blue + 2s red -> hard scene cut at frame 60 (2.0s)
+    cut_video = tmp_path / "hard_cut.mp4"
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:d=2:r=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x180:d=2:r=30",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+            "-map",
+            "[v]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(cut_video),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        shell=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+    shots = detect_shots(cut_video)
+    assert len(shots) == 2
+    assert shots[0].start_frame == 0
+    assert 58 <= shots[0].end_frame <= 62
+    assert shots[1].start_frame == shots[0].end_frame
+
+    # Single constant-color video -> 1 shot
+    single = tmp_path / "single.mp4"
+    res2 = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=green:s=320x180:d=2:r=30",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(single),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        shell=False,
+    )
+    assert res2.returncode == 0, res2.stderr
+
+    one_shot = detect_shots(single)
+    assert len(one_shot) == 1
+    assert one_shot[0].start_frame == 0
