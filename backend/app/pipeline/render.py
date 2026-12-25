@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -24,6 +26,7 @@ from app.pipeline.crop import (
 
 OUT_W = 1080
 OUT_H = 1920
+ASSETS_FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
 
 
 @dataclass(frozen=True)
@@ -697,3 +700,115 @@ def render_debug_video(
         inside_crop_frames=inside_crop_frames,
         containment_ratio=round(containment, 4),
     )
+
+
+def _escape_ffmpeg_filter_value(value: str) -> str:
+    """Escape a path for safe use inside an FFmpeg filtergraph option."""
+    return (
+        value.replace("\\", "/")
+        .replace(":", r"\:")
+        .replace("'", r"\'")
+        .replace(",", r"\,")
+        .replace(";", r"\;")
+        .replace("[", r"\[")
+        .replace("]", r"\]")
+    )
+
+
+def _rel_or_abs_posix(target: Path, base_dir: Path) -> str:
+    try:
+        return Path(os.path.relpath(target.resolve(), base_dir.resolve())).as_posix()
+    except ValueError:
+        return target.resolve().as_posix()
+
+
+def burn_in_captions(
+    input_path: Path,
+    ass_path: Path,
+    output_path: Path,
+    *,
+    fonts_dir: Path = ASSETS_FONTS_DIR,
+    encoder: str | None = None,
+) -> Path:
+    """Burn ASS captions into `input_path`, running FFmpeg inside the clip folder."""
+    if not input_path.exists() or not input_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+    if not ass_path.exists() or not ass_path.is_file():
+        raise RenderError("captions_missing", "Caption file was not found.")
+    if not fonts_dir.exists() or not fonts_dir.is_dir():
+        raise RenderError("fonts_missing", "Caption font folder was not found.")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    clip_dir = output_path.parent.resolve()
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+
+    in_arg = _rel_or_abs_posix(input_path, clip_dir)
+    ass_arg = _escape_ffmpeg_filter_value(_rel_or_abs_posix(ass_path, clip_dir))
+    tmp_arg = tmp_path.name
+
+    temp_fonts_dir: tempfile.TemporaryDirectory[str] | None = None
+    try:
+        try:
+            fonts_rel = Path(
+                os.path.relpath(fonts_dir.resolve(), clip_dir)
+            ).as_posix()
+        except ValueError:
+            # Cross-drive Windows paths contain a drive colon that breaks libass filter
+            # option parsing; stage fonts in a relative temp folder inside `clip_dir`.
+            temp_fonts_dir = tempfile.TemporaryDirectory(dir=clip_dir, prefix="_fonts_")
+            staged = Path(temp_fonts_dir.name)
+            for font_file in fonts_dir.iterdir():
+                if font_file.is_file():
+                    shutil.copy2(font_file, staged / font_file.name)
+            fonts_rel = staged.name
+
+        fonts_arg = _escape_ffmpeg_filter_value(fonts_rel)
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            in_arg,
+            "-vf",
+            f"ass={ass_arg}:fontsdir={fonts_arg}",
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+            *video_encode_args(encoder),
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            tmp_arg,
+        ]
+
+        result = subprocess.run(
+            cmd,
+            cwd=str(clip_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("burn_failed", "Could not add captions to this clip.")
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError(
+            "ffmpeg_missing",
+            "Video processing tool (ffmpeg) is not installed.",
+        ) from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        if temp_fonts_dir is not None:
+            temp_fonts_dir.cleanup()
+
+    return output_path

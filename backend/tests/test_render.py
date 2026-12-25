@@ -6,11 +6,14 @@ from typing import Any
 
 import pytest
 
+from app.pipeline.captions import write_ass_captions
 from app.pipeline.crop import FrameCrop
 from app.pipeline.ingest import probe_media
 from app.pipeline.render import (
+    ASSETS_FONTS_DIR,
     RenderError,
     audio_encode_args,
+    burn_in_captions,
     cut_clip,
     detect_video_encoder,
     render_blurred_vertical,
@@ -18,6 +21,7 @@ from app.pipeline.render import (
     render_tracked_vertical,
     video_encode_args,
 )
+from app.pipeline.transcribe import Word
 
 
 def _make_work_video(output: Path, duration: int = 7) -> Path:
@@ -188,3 +192,57 @@ def test_render_tracked_vertical_manual_and_full_overrides(tmp_path: Path) -> No
     info_f = probe_media(full)
     assert (info_f.width, info_f.height) == (1080, 1920)
     assert info_f.video_codec == "h264" and info_f.audio_codec == "aac"
+
+
+def test_burn_in_captions_runs_in_clip_dir_and_renders_video(tmp_path: Path) -> None:
+    clip_dir = tmp_path / "clip"
+    clip_dir.mkdir()
+    work = _make_work_video(tmp_path / "work.mp4", duration=2)
+    raw = render_blurred_vertical(work, 0.0, 1.5, clip_dir / "raw.mp4")
+
+    words = [
+        Word(i=0, start=0.1, end=0.6, text="Watch", probability=0.95),
+        Word(i=1, start=0.6, end=1.2, text="this!", probability=0.95),
+    ]
+    ass_path = write_ass_captions(
+        words,
+        0.0,
+        1.5,
+        clip_dir / "captions.ass",
+        style="bold_pop",
+        headline="Two line test headline right here",
+    )
+    out = clip_dir / "captioned.mp4"
+
+    result = burn_in_captions(raw, ass_path, out, fonts_dir=ASSETS_FONTS_DIR)
+    assert result == out
+    assert out.exists()
+    assert not (clip_dir / "captioned.tmp.mp4").exists()
+
+    info = probe_media(out)
+    assert (info.width, info.height) == (1080, 1920)
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.duration == pytest.approx(1.5, abs=0.15)
+
+
+def test_burn_in_captions_validates_inputs(tmp_path: Path) -> None:
+    existing = tmp_path / "exists.txt"
+    existing.write_text("x", encoding="utf-8")
+
+    with pytest.raises(RenderError) as exc_info:
+        burn_in_captions(tmp_path / "no.mp4", existing, tmp_path / "out.mp4")
+    assert exc_info.value.code == "video_missing"
+
+    with pytest.raises(RenderError) as exc_info:
+        burn_in_captions(existing, tmp_path / "no.ass", tmp_path / "out.mp4")
+    assert exc_info.value.code == "captions_missing"
+
+    with pytest.raises(RenderError) as exc_info:
+        burn_in_captions(
+            existing,
+            existing,
+            tmp_path / "out.mp4",
+            fonts_dir=tmp_path / "no_fonts",
+        )
+    assert exc_info.value.code == "fonts_missing"

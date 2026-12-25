@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 6 — Step 6.5 (Safe area & top headline max 2 lines) done
-- **Next step:** Milestone 6 — Step 6.6 (Burn captions into video using FFmpeg inside clip folder with relative names and fontsdir)
+- **Current step:** Milestone 6 — Step 6.6 (Burn captions into video using FFmpeg inside clip folder) done
+- **Next step:** Milestone 6 — Step 6.7 (Save plain SRT subtitle file alongside each clip)
 
 ## Done
 
@@ -68,7 +68,8 @@
   - **6.2 Group words:** Added `backend/app/pipeline/captions.py` (`CaptionGroup`, `group_caption_words()`: max 4 words, max 20 chars, breaks on punctuation or pause > 0.5 s with float rounding) and 3 tests in `backend/tests/test_captions.py`. Verified on real `Me at the zoo` transcript (`4b21391`).
   - **6.3 Caption file:** Added `format_ass_time()`, `_escape_ass_text()`, `build_ass_content()`, and atomic `write_ass_captions()` (1080×1920 ASS, one Dialogue line per word highlighting the active word, timestamps starting at 0 relative to `clip_start`, `Montserrat ExtraBold`) + 2 tests in `test_captions.py` (`986d0de`).
   - **6.4 Three styles:** Added `CaptionStyle`, `CaptionStyleSpec`, and `CAPTION_STYLES` (`bold_pop`, `boxed`, `clean`) with exact ASS BGR colours and matching TTF font names from Step 6.1 + unit test in `test_captions.py` (`4c150db`).
-  - **6.5 Safe area & headline:** Added `CaptionPosition` (`lower` at `Alignment=2, MarginV=420`, `middle` at `Alignment=5, MarginV=0`, `90 px` side margins), `wrap_headline()` (escapes ASS chars and wraps/clamps to at most 2 lines), and optional `Headline` style (`Alignment=8`, `MarginV=220`, `Montserrat ExtraBold` 58) spanning the clip in `build_ass_content()` / `write_ass_captions()` + tests in `test_captions.py`.
+  - **6.5 Safe area & headline:** Added `CaptionPosition` (`lower` at `Alignment=2, MarginV=420`, `middle` at `Alignment=5, MarginV=0`, `90 px` side margins), `wrap_headline()` (escapes ASS chars and wraps/clamps to at most 2 lines), and optional `Headline` style (`Alignment=8`, `MarginV=220`, `Montserrat ExtraBold` 58) spanning the clip in `build_ass_content()` / `write_ass_captions()` + tests in `test_captions.py` (`6fbc617`).
+  - **6.6 Burn in:** Added `ASSETS_FONTS_DIR`, `_escape_ffmpeg_filter_value()`, `_rel_or_abs_posix()`, and `burn_in_captions()` in `render.py` (runs FFmpeg with `cwd=clip_dir`, relative ASS/font paths on the same drive, temporary relative font staging folder when cross-drive on Windows, copies AAC audio, atomic rename, `shell=False`) + 2 tests in `test_render.py`. Rendered all 3 styles on real `Me at the zoo` clip and saved 3 still frames per style (9 PNGs) for visual inspection.
 
 ## Known problems / open notes
 
