@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 6 — Step 6.1 (Montserrat ExtraBold & Inter TTF fonts + licences) done
-- **Next step:** Milestone 6 — Step 6.2 (Group words: max 4 words or 20 chars, break on punctuation or pause > 0.5 s)
+- **Current step:** Milestone 6 — Step 6.2 (Caption word grouping) done
+- **Next step:** Milestone 6 — Step 6.3 (Write ASS caption file at 1080×1920 with active word highlight starting at 0 s)
 
 ## Done
 
@@ -64,7 +64,8 @@
   - **5.10 Debug video:** Added `DebugStats`, `_face_inside_crop()`, and `render_debug_video()` drawing detected/main face boxes and the smoothed crop box with synced audio and returning face-containment percentage + real test + live debug render on `Me at the zoo` (`92.0%` strict full-box containment on shaky handheld clip) (`1b0b9a4`).
   - **5.11 Manual override:** Added `CropMode`, `build_manual_crop_path()`, `build_full_blur_path()`, and `plan_crop_override()` (`auto`/`manual`/`full` with `crop_x` clamped `0..1`) in `crop.py`; wired into `render_tracked_vertical()` skipping face detection for `manual`/`full`. Added unit & real render tests (`4ce9005`).
 - **Milestone 6: Captions and thumbnails**
-  - **6.1 Fonts:** Placed static `Montserrat-ExtraBold.ttf` (455 KB), `Inter-Regular.ttf` (412 KB), `Inter-SemiBold.ttf` (420 KB), `Inter-Bold.ttf` (420 KB), plus `Montserrat-OFL.txt` and `Inter-OFL.txt` in `backend/assets/fonts/`. Verified internal TTF family names for `libass`.
+  - **6.1 Fonts:** Placed static `Montserrat-ExtraBold.ttf` (455 KB), `Inter-Regular.ttf` (412 KB), `Inter-SemiBold.ttf` (420 KB), `Inter-Bold.ttf` (420 KB), plus `Montserrat-OFL.txt` and `Inter-OFL.txt` in `backend/assets/fonts/`. Verified internal TTF family names for `libass` (`d8f3064`).
+  - **6.2 Group words:** Added `backend/app/pipeline/captions.py` (`CaptionGroup`, `group_caption_words()`: max 4 words, max 20 chars, breaks on punctuation or pause > 0.5 s with float rounding) and 3 tests in `backend/tests/test_captions.py`. Verified on real `Me at the zoo` transcript.
 
 ## Known problems / open notes
 

@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+from app.pipeline.captions import CaptionGroup, group_caption_words
+from app.pipeline.transcribe import Word
+
+
+def _w(i: int, start: float, end: float, text: str) -> Word:
+    return Word(i=i, start=start, end=end, text=text, probability=0.95)
+
+
+def test_group_caption_words_empty_and_4_word_cap() -> None:
+    assert group_caption_words([]) == []
+
+    words = [_w(i, i * 0.3, i * 0.3 + 0.2, "hi") for i in range(6)]
+    groups = group_caption_words(words)
+    assert [g.text for g in groups] == ["hi hi hi hi", "hi hi"]
+    assert isinstance(groups[0], CaptionGroup)
+    assert len(groups[0].words) == 4
+
+
+def test_group_caption_words_20_char_cap_and_long_word() -> None:
+    # "1234567890 123456789" is exactly 20 chars -> stays together
+    exact = [_w(0, 0.0, 0.3, "1234567890"), _w(1, 0.3, 0.6, "123456789")]
+    assert [g.text for g in group_caption_words(exact)] == ["1234567890 123456789"]
+
+    # Adding 1 more char (21) -> breaks
+    over = [_w(0, 0.0, 0.3, "1234567890"), _w(1, 0.3, 0.6, "1234567890")]
+    assert [g.text for g in group_caption_words(over)] == ["1234567890", "1234567890"]
+
+    # Single word > 20 chars stays intact as its own group
+    long_word = [_w(0, 0.0, 0.8, "supercalifragilisticexpialidocious"), _w(1, 0.8, 1.0, "ok")]
+    assert [g.text for g in group_caption_words(long_word)] == [
+        "supercalifragilisticexpialidocious",
+        "ok",
+    ]
+
+
+def test_group_caption_words_punctuation_and_pause_boundaries() -> None:
+    words = [
+        _w(0, 0.0, 0.3, "Wait,"),
+        _w(1, 0.3, 0.6, "stop"),
+        _w(2, 1.1, 1.4, "now"),    # exact 0.5s pause (1.1 - 0.6) -> stays together
+        _w(3, 1.91, 2.2, "then"),  # 0.51s pause -> splits
+        _w(4, 2.2, 2.5, 'go!"'),   # punctuation inside quote -> splits after
+        _w(5, 2.5, 2.8, "Yes"),
+    ]
+    assert [g.text for g in group_caption_words(words)] == [
+        "Wait,",
+        "stop now",
+        'then go!"',
+        "Yes",
+    ]
