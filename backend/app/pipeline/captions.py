@@ -332,3 +332,61 @@ def write_ass_captions(
         tmp_path.unlink(missing_ok=True)
         raise
     return output_path
+
+
+def format_srt_time(seconds: float) -> str:
+    """Format seconds as SRT timestamp `HH:MM:SS,mmm` (clamped >= 0)."""
+    total_ms = max(0, round(seconds * 1000))
+    hours, rem = divmod(total_ms, 3_600_000)
+    minutes, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d},{ms:03d}"
+
+
+def build_srt_content(
+    words: Sequence[Word],
+    clip_start: float,
+    clip_end: float,
+) -> str:
+    """Build plain SRT subtitles with cue times starting at zero for the clip."""
+    clip_words = [
+        w for w in words if w.end > clip_start and w.start < clip_end
+    ]
+    groups = group_caption_words(clip_words)
+    if not groups:
+        return ""
+
+    blocks: list[str] = []
+    for index, group in enumerate(groups, start=1):
+        rel_start = max(0.0, group.start - clip_start)
+        rel_end = max(rel_start + 0.01, group.end - clip_start)
+        if clip_end > clip_start:
+            rel_end = min(rel_end, max(rel_start + 0.01, clip_end - clip_start))
+        plain_text = " ".join(
+            " ".join(w.text.replace("\r", " ").replace("\n", " ").split())
+            for w in group.words
+        )
+        blocks.append(
+            f"{index}\n{format_srt_time(rel_start)} --> {format_srt_time(rel_end)}\n{plain_text}"
+        )
+
+    return "\n\n".join(blocks) + "\n"
+
+
+def write_srt_captions(
+    words: Sequence[Word],
+    clip_start: float,
+    clip_end: float,
+    output_path: Path,
+) -> Path:
+    """Atomically write plain UTF-8 SRT subtitles for `[clip_start, clip_end]`."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    content = build_srt_content(words, clip_start, clip_end)
+    try:
+        tmp_path.write_text(content, encoding="utf-8", newline="\n")
+        tmp_path.replace(output_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path

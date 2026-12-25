@@ -10,10 +10,13 @@ from app.pipeline.captions import (
     CAPTION_STYLES,
     CaptionGroup,
     build_ass_content,
+    build_srt_content,
     format_ass_time,
+    format_srt_time,
     group_caption_words,
     wrap_headline,
     write_ass_captions,
+    write_srt_captions,
 )
 from app.pipeline.transcribe import Word
 
@@ -173,3 +176,31 @@ def test_safe_area_positions_and_headline_max_two_lines(tmp_path: Path) -> None:
     assert "0:00:00.00,0:00:05.00,Headline,,0,0,0,," in headline_lines[0]
     assert r"\N" in headline_lines[0]
     assert headline_lines[0].count(r"\N") == 1
+
+
+def test_format_build_and_write_srt_captions(tmp_path: Path) -> None:
+    assert format_srt_time(-1.0) == "00:00:00,000"
+    assert format_srt_time(0.0) == "00:00:00,000"
+    assert format_srt_time(59.9999) == "00:01:00,000"
+    assert format_srt_time(3661.234) == "01:01:01,234"
+
+    assert build_srt_content([], 0.0, 5.0) == ""
+
+    words = [
+        _w(0, 5.0, 5.3, "Before"),
+        _w(1, 10.2, 10.5, "Watch"),
+        _w(2, 10.5, 10.9, "this!"),
+        _w(3, 11.1, 11.6, "Line\nbreak"),
+        _w(4, 20.0, 20.4, "After"),
+    ]
+    srt = build_srt_content(words, 10.0, 15.0)
+    assert srt == (
+        "1\n00:00:00,200 --> 00:00:00,900\nWatch this!\n\n"
+        "2\n00:00:01,100 --> 00:00:01,600\nLine break\n"
+    )
+    assert "{\\" not in srt
+
+    out = write_srt_captions(words, 10.0, 15.0, tmp_path / "captions.srt")
+    assert out.exists()
+    assert not (tmp_path / "captions.tmp.srt").exists()
+    assert out.read_bytes() == srt.encode("utf-8")
