@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.7 (Frontend libraries & fonts) done
-- **Next step:** Milestone 1 — Step 1.8 (Theme: Signal Studio CSS variables mapped to shadcn/ui)
+- **Current step:** Milestone 1 — Step 1.8 (Signal Studio theme tokens) done
+- **Next step:** Milestone 1 — Step 1.9 (Vite `/api` proxy + `/styleguide` page)
 
 ## Done
 
@@ -20,7 +20,8 @@
   - **1.4 Health check:** Added `backend/app/main.py` with `GET /api/health` returning `{"status": "ok"}` and `backend/tests/test_health.py` (`78378fd`).
   - **1.5 Frontend:** Scaffolded `frontend/` with `npm create vite@latest frontend -- --template react-ts --no-immediate --no-interactive --overwrite`, re-created empty `src/` subfolders, ran `npm install` (locked `package-lock.json`), verified `npm run build` (`tsc -b && vite build`), and re-ran backend `pytest` (8 passed) + `ruff check` (`36d1317`).
   - **1.6 Styling:** Installed `tailwindcss` (`^4.3.5`) + `@tailwindcss/vite` (`^4.3.5`), configured Vite plugin and `@/*` alias in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, and initialized `shadcn/ui` (`base-nova`, CSS variables, `pointer`). Verified `npm run build`, backend `pytest` (8 passed), and `ruff check` (`7657c80`).
-  - **1.7 Libraries:** Installed `motion` (`^15.0.3`), `@tanstack/react-query` (`^5.108.9`), `zustand` (`^5.1.1`), `react-router` (`^8.5.5`), `@fontsource/space-grotesk` (`^5.3.1`), and `@fontsource/inter` (`^5.3.2`) (`lucide-react` `^1.96.0` was already added in Step 1.6). Verified `npm run build`, `pytest` (8 passed), and `ruff check`.
+  - **1.7 Libraries:** Installed `motion` (`^15.0.3`), `@tanstack/react-query` (`^5.108.9`), `zustand` (`^5.1.1`), `react-router` (`^8.5.5`), `@fontsource/space-grotesk` (`^5.3.1`), and `@fontsource/inter` (`^5.3.2`) (`lucide-react` `^1.96.0` was already added in Step 1.6). Verified `npm run build`, `pytest` (8 passed), and `ruff check` (`99ddde8`).
+  - **1.8 Theme:** Created `frontend/src/styles/theme.css` with all Signal Studio tokens (colours, fonts, type scale, radii, motion, `prefers-reduced-motion`) mapped to shadcn/ui variables. Updated `src/index.css` and `src/main.tsx` (bundled Inter + Space Grotesk Latin weights offline, replaced Geist import).
 
 ## Known problems / open notes
 

@@ -1,0 +1,101 @@
+/* Signal Studio design tokens — single source of truth for all colours, type, shape & motion. */
+
+:root {
+  color-scheme: dark;
+
+  /* Core palette */
+  --ss-canvas: #121E3D;
+  --ss-surface: #1C2C52;
+  --ss-elevated: #263A68;
+  --ss-text: #DCE6FF;
+  --ss-text-muted: #9FB0D9;
+  --ss-primary: #6555D9;
+  --ss-primary-text: #FFFFFF;
+  --ss-violet: #7566E8;
+  --ss-cyan: #32B8C8;
+  --ss-lime: #B8D96A;
+  --ss-coral: #F07D78;
+
+  /* Low-opacity borders (instead of heavy shadows) */
+  --ss-border: rgb(220 230 255 / 0.14);
+  --ss-border-strong: rgb(220 230 255 / 0.24);
+
+  /* Typography */
+  --ss-font-heading: "Space Grotesk", system-ui, sans-serif;
+  --ss-font-sans: "Inter", system-ui, sans-serif;
+  --ss-text-small: 0.875rem;   /* 14px */
+  --ss-text-body: 1rem;        /* 16px */
+  --ss-text-section: 1.25rem;  /* 20px */
+  --ss-text-page: 1.75rem;     /* 28px */
+
+  /* Shape & layout */
+  --ss-radius-control: 10px;
+  --ss-radius-card: 14px;
+  --ss-sidebar-width: 232px;
+  --ss-content-max: 1200px;
+
+  /* Motion */
+  --ss-duration-fast: 150ms;
+  --ss-duration-base: 200ms;
+  --ss-duration-slow: 250ms;
+  --ss-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Map shadcn/ui semantic variables to Signal Studio tokens */
+  --background: var(--ss-canvas);
+  --foreground: var(--ss-text);
+  --card: var(--ss-surface);
+  --card-foreground: var(--ss-text);
+  --popover: var(--ss-elevated);
+  --popover-foreground: var(--ss-text);
+  --primary: var(--ss-primary);
+  --primary-foreground: var(--ss-primary-text);
+  --secondary: var(--ss-elevated);
+  --secondary-foreground: var(--ss-text);
+  --muted: var(--ss-elevated);
+  --muted-foreground: var(--ss-text-muted);
+  --accent: var(--ss-elevated);
+  --accent-foreground: var(--ss-text);
+  --destructive: var(--ss-coral);
+  --destructive-foreground: var(--ss-canvas);
+  --border: var(--ss-border);
+  --input: var(--ss-border-strong);
+  --ring: var(--ss-cyan);
+  --radius: var(--ss-radius-control);
+
+  /* Semantic status & chart tokens */
+  --success: var(--ss-lime);
+  --info: var(--ss-cyan);
+  --highlight: var(--ss-violet);
+  --chart-1: var(--ss-violet);
+  --chart-2: var(--ss-cyan);
+  --chart-3: var(--ss-lime);
+  --chart-4: var(--ss-coral);
+  --chart-5: var(--ss-text-muted);
+
+  /* Sidebar tokens */
+  --sidebar: var(--ss-surface);
+  --sidebar-foreground: var(--ss-text);
+  --sidebar-primary: var(--ss-primary);
+  --sidebar-primary-foreground: var(--ss-primary-text);
+  --sidebar-accent: var(--ss-elevated);
+  --sidebar-accent-foreground: var(--ss-text);
+  --sidebar-border: var(--ss-border);
+  --sidebar-ring: var(--ss-cyan);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ss-duration-fast: 0.01ms;
+    --ss-duration-base: 0.01ms;
+    --ss-duration-slow: 0.01ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
