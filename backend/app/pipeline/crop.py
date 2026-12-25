@@ -86,13 +86,13 @@ def detect_shots(
     )
     shots = [
         Shot(
-            start_frame=start_tc.get_frames(),
-            end_frame=end_tc.get_frames(),
-            start_time=round(start_tc.get_seconds(), 3),
-            end_time=round(end_tc.get_seconds(), 3),
+            start_frame=start_tc.frame_num,
+            end_frame=end_tc.frame_num,
+            start_time=round(start_tc.seconds, 3),
+            end_time=round(end_tc.seconds, 3),
         )
         for start_tc, end_tc in scenes
-        if end_tc.get_frames() > start_tc.get_frames()
+        if end_tc.frame_num > start_tc.frame_num
     ]
     if shots:
         return shots
