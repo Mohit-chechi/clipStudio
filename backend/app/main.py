@@ -1,13 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from app.api.auth import router as auth_router
 from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
+from app.db import init_db
 
-app = FastAPI(title="ClipStudio API")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    init_db()
+    yield
+
+
+app = FastAPI(title="ClipStudio API", lifespan=_lifespan)
+app.include_router(auth_router)
 
 
 def error_response(

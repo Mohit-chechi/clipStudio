@@ -9,10 +9,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import Engine
 from sqlmodel import Session as DBSession
 from sqlmodel import select
@@ -278,10 +279,13 @@ def clear_session_cookie(response: Response, request: Request) -> None:
     )
 
 
-def get_current_user(request: Request) -> User:
+def get_current_user(
+    request: Request,
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> User:
     """FastAPI dependency returning the signed-in User or raising 401."""
     raw_token = request.cookies.get(SESSION_COOKIE_NAME)
-    user = get_user_by_session_token(get_engine(), raw_token)
+    user = get_user_by_session_token(engine, raw_token)
     if user is None:
         raise HTTPException(
             status_code=401,
