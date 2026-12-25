@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 3 — Step 3.8 (Model cleanup + CLI `transcribe`) done — Milestone 3 complete!
-- **Next step:** Milestone 4 — Step 4.1 (`propose_clips` interface with Gemini, Ollama, and fake providers)
+- **Current step:** Milestone 4 — Step 4.1 (`propose_clips` interface & providers) done
+- **Next step:** Milestone 4 — Step 4.2 (12-minute transcript chunks with 1-minute overlap)
 
 ## Done
 
@@ -40,7 +40,9 @@
   - **3.5 Save `transcript.json`:** Added atomic `save_transcript()` and `load_transcript()` in `backend/app/pipeline/transcribe.py`, round-trip test in `backend/tests/test_transcribe.py`, and saved real `transcript.json` for `927546a61c48681f82bed37587fb1f62` (`9e5d1a7`).
   - **3.6 Build sentences:** Added `Sentence` (`id, start, end, text, start_word_i, end_word_i`) and `build_sentences()` (splits on `.`/`?`/`!`, pause `> 0.8 s`, or 40 words) with boundary tests in `backend/tests/test_transcribe.py` + verified on real `Me at the zoo` transcript (`ed74c68`).
   - **3.7 Guard:** Added `MIN_TRANSCRIPT_WORDS = 50` and `ensure_enough_speech()` raising `"This video has too little speech to make clips."` when fewer than 50 words, with tests + live check on the 37-word `Me at the zoo` transcript (`37067f0`).
-  - **3.8 Free memory:** Wrapped `transcribe_audio()` in `try ... finally` clearing model/segment refs + calling `gc.collect()`, added `TranscriptResult` and `transcribe_video()`, added `python -m app.cli transcribe <video_id>`, and verified model release with `weakref` tests on both success and failure.
+  - **3.8 Free memory:** Wrapped `transcribe_audio()` in `try ... finally` clearing model/segment refs + calling `gc.collect()`, added `TranscriptResult` and `transcribe_video()`, added `python -m app.cli transcribe <video_id>`, and verified model release with `weakref` tests on both success and failure (`8924ea1`).
+- **Milestone 4: Find and score moments**
+  - **4.1 One interface:** Added `backend/app/providers/__init__.py`, `llm_base.py` (`LENGTH_CHOICES`, `LLMProviderError`, `ProposedClip`, `ClipProvider`, `FakeClipProvider`, `get_clip_provider()`), `gemini.py` (`GeminiClipProvider`), `ollama.py` (`OllamaClipProvider`), and 4 unit tests in `backend/tests/test_providers.py`.
 
 ## Known problems / open notes
 
