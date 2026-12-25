@@ -372,12 +372,20 @@ def process_video_job(
                     dl_root = video_dir / "_dl"
                     dl_root.mkdir(parents=True, exist_ok=True)
                     try:
-                        _dl_id, dl_source, yt_info, media_info = d.download_youtube(
+                        _dl_id, _dl_dir, yt_info, media_info = d.download_youtube(
                             source_url,
                             base_dir=dl_root,
                             on_progress=lambda pct: reporter.report("get", pct * 0.7),
                         )
+                        dl_source = Path(media_info.source_path)
+                        if not dl_source.is_file():
+                            raise IngestError(
+                                "youtube_download_failed",
+                                "The YouTube video could not be saved. Please try again.",
+                            )
                         existing_source = video_dir / f"source{dl_source.suffix or '.mp4'}"
+                        if existing_source.is_dir():
+                            shutil.rmtree(existing_source)
                         shutil.move(str(dl_source), str(existing_source))
                         if yt_info and getattr(yt_info, "title", ""):
                             title = str(yt_info.title)

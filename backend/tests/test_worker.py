@@ -431,3 +431,138 @@ def test_recover_interrupted_jobs_requeues_under_3_and_fails_at_3(tmp_path: Path
         assert second.requeued == 0 and second.failed == 0
     finally:
         engine.dispose()
+
+
+def test_youtube_download_moves_media_file_not_folder(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.db"
+    videos_dir = tmp_path / "videos"
+    engine = create_db_engine(db_path)
+    try:
+        init_db(engine)
+        with DBSession(engine) as db:
+            user = User(username="yt_user", password_hash="hashed")
+            db.add(user)
+            db.flush()
+            video = Video(
+                user_id=user.id,
+                source_type="youtube",
+                source_url="https://www.youtube.com/watch?v=25qkuX8qzQo",
+                title="orig",
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            job = Job(video_id=video.id, type="process_video", status="queued")
+            db.add(job)
+            db.commit()
+            video_id = video.id
+            job_id = job.id
+
+        received_source: list[tuple[Path, bool, bytes]] = []
+
+        def _fake_download(_url: str, *, base_dir: Path, on_progress=None):
+            dl_dir = base_dir / "dl123"
+            dl_dir.mkdir(parents=True)
+            src_file = dl_dir / "source.mp4"
+            src_file.write_bytes(b"real-video-bytes")
+            if on_progress is not None:
+                on_progress(100.0)
+            yt_info = SimpleNamespace(title="Downloaded Title", duration=40.0)
+            media_info = SimpleNamespace(source_path=src_file, duration=40.0)
+            return "dl123", dl_dir, yt_info, media_info
+
+        def _fake_work(source_path: Path, video_dir: Path):
+            received_source.append(
+                (source_path, source_path.is_file(), source_path.read_bytes())
+            )
+            out = video_dir / "work.mp4"
+            out.write_bytes(b"work")
+            return SimpleNamespace(source_path=out, duration=40.0)
+
+        def _fake_preview(_work: Path, video_dir: Path):
+            out = video_dir / "preview.mp4"
+            out.write_bytes(b"preview")
+            return SimpleNamespace(source_path=out, duration=40.0)
+
+        words = [
+            Word(i=i, start=i * 0.5, end=i * 0.5 + 0.4, text=f"w{i}", probability=0.95)
+            for i in range(60)
+        ]
+
+        def _fake_transcribe(video_dir: Path, **_kw):
+            t_path = video_dir / "transcript.json"
+            t_path.write_text('{"words": []}', encoding="utf-8")
+            return TranscriptResult(
+                transcript_path=t_path,
+                words=words,
+                sentences=[Sentence(id=0, start=0.0, end=30.0, text="Sample.", start_word_i=0, end_word_i=59)],
+                duration=40.0,
+                elapsed_seconds=0.1,
+            )
+
+        def _fake_select(_words, _sentences, _provider, **_kw):
+            return [
+                ClipCandidate(
+                    start=0.0,
+                    end=35.0,
+                    start_sentence=0,
+                    end_sentence=0,
+                    headline="Hook",
+                    reason="Strong.",
+                    description="Desc.",
+                    hashtags=["#one"],
+                    hook=80,
+                    engagement=80,
+                    wpm_score=90.0,
+                    pause_score=90.0,
+                    pacing=90.0,
+                    score=83.5,
+                )
+            ]
+
+        def _write_bytes(_w, _s, _e, out: Path, **_kw) -> Path:
+            out.write_bytes(b"raw")
+            return out
+
+        def _fake_frames(_raw: Path, fdir: Path, keep: int = 3):
+            fdir.mkdir(parents=True, exist_ok=True)
+            cands = []
+            for idx in range(1, keep + 1):
+                p = fdir / f"frame_{idx}.jpg"
+                p.write_bytes(b"jpg")
+                cands.append(SimpleNamespace(path=p))
+            return cands
+
+        def _fake_thumb(_f: Path, out: Path, **_kw) -> Path:
+            out.write_bytes(b"thumb")
+            return out
+
+        deps = WorkerDeps(
+            videos_dir=videos_dir,
+            download_youtube=_fake_download,
+            make_working_copy=_fake_work,
+            make_preview_copy=_fake_preview,
+            transcribe_video=_fake_transcribe,
+            get_clip_provider=lambda: FakeClipProvider(),
+            select_clips=_fake_select,
+            render_tracked_vertical=_write_bytes,
+            write_ass_captions=lambda _w, _s, _e, out, **_kw: out.write_text("ass", encoding="utf-8") and out,
+            burn_in_captions=lambda _i, _a, out: out.write_bytes(b"mp4") and out,
+            write_srt_captions=lambda _w, _s, _e, out: out.write_text("srt", encoding="utf-8") and out,
+            select_best_frames=_fake_frames,
+            render_thumbnail=_fake_thumb,
+        )
+
+        assert run_once(engine, deps=deps) is True
+        expected_source = videos_dir / video_id / "source.mp4"
+        assert received_source == [(expected_source, True, b"real-video-bytes")]
+        assert expected_source.is_file()
+        assert not (videos_dir / video_id / "_dl").exists()
+
+        with DBSession(engine) as db:
+            done_job = db.get(Job, job_id)
+            done_video = db.get(Video, video_id)
+        assert done_job is not None and done_job.status == "done"
+        assert done_video is not None and done_video.title == "Downloaded Title"
+    finally:
+        engine.dispose()
