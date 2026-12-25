@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import Engine
+from sqlmodel import Session as DBSession
+from sqlmodel import select
+from starlette.background import BackgroundTask
+
+from app.api.deps import get_videos_dir, http_error, not_found
+from app.auth import get_current_user
+from app.db import get_engine
+from app.models import Clip, Job, User, Video
+from app.pipeline.ingest import IngestError, validate_video_id, validate_youtube_url
+from app.pipeline.transcribe import build_sentences, load_transcript
+
+router = APIRouter(prefix="/api/videos", tags=["videos"])
+
+_SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+
+
+class CreateVideoRequest(BaseModel):
+    source_url: str = Field(min_length=1, max_length=500)
+    title: str | None = Field(default=None, max_length=300)
+    clip_count: int = Field(default=5, ge=2, le=10)
+    length_choice: Literal["short", "medium", "long"] = "medium"
+    style: Literal["bold_pop", "boxed", "clean"] = "bold_pop"
+    rights_confirmed: bool = False
+
+
+class ExportClipsRequest(BaseModel):
+    clip_ids: list[str] | None = None
+
+
+def safe_filename_slug(text: str, *, fallback: str = "clip", max_len: int = 60) -> str:
+    """Turn arbitrary text into a safe filename stem using only `[A-Za-z0-9_-]`."""
+    cleaned = _SAFE_SLUG_RE.sub("-", text.strip()).strip("-_")
+    return (cleaned[:max_len].strip("-_")) or fallback
+
+
+def _safe_json(raw: str, default: Any) -> Any:
+    try:
+        return json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return default
+
+
+def _serialize_job(job: Job | None) -> dict[str, Any] | None:
+    if job is None:
+        return None
+    return {
+        "id": job.id,
+        "video_id": job.video_id,
+        "clip_id": job.clip_id,
+        "type": job.type,
+        "stage": job.stage,
+        "status": job.status,
+        "attempts": job.attempts,
+        "progress": job.progress,
+        "error": job.error,
+        "updated_at": job.updated_at,
+    }
+
+
+def _serialize_video(video: Video, job: Job | None, clip_count_total: int = 0) -> dict[str, Any]:
+    return {
+        "id": video.id,
+        "source_type": video.source_type,
+        "source_url": video.source_url,
+        "title": video.title,
+        "duration": video.duration,
+        "status": video.status,
+        "clip_count": video.clip_count,
+        "clip_count_ready": clip_count_total,
+        "length_choice": video.length_choice,
+        "style": video.style,
+        "rights_confirmed": video.rights_confirmed,
+        "created_at": video.created_at,
+        "job": _serialize_job(job),
+    }
+
+
+def _serialize_clip(clip: Clip) -> dict[str, Any]:
+    return {
+        "id": clip.id,
+        "video_id": clip.video_id,
+        "start": clip.start,
+        "end": clip.end,
+        "duration": round(clip.end - clip.start, 3),
+        "headline": clip.headline,
+        "reason": clip.reason,
+        "description": clip.description,
+        "hashtags": _safe_json(clip.hashtags, []),
+        "hook": clip.hook,
+        "pacing": clip.pacing,
+        "engagement": clip.engagement,
+        "score": clip.score,
+        "style": clip.style,
+        "caption_position": clip.caption_position,
+        "caption_edits": _safe_json(clip.caption_edits, {}),
+        "crop_mode": clip.crop_mode,
+        "crop_x": clip.crop_x,
+        "thumb_choice": clip.thumb_choice,
+        "thumb_text": _safe_json(clip.thumb_text, {}),
+        "decision": clip.decision,
+        "version": clip.version,
+        "has_file": bool(clip.file_path),
+        "has_srt": bool(clip.srt_path),
+        "has_thumb": bool(clip.thumb_path),
+    }
+
+
+def get_owned_video(engine: Engine, video_id: str, user_id: str) -> Video:
+    with DBSession(engine) as db:
+        video = db.exec(
+            select(Video).where(Video.id == video_id, Video.user_id == user_id)
+        ).first()
+    if video is None:
+        raise not_found("Project was not found.")
+    return video
+
+
+def _latest_process_job(db: DBSession, video_id: str) -> Job | None:
+    return db.exec(
+        select(Job)
+        .where(Job.video_id == video_id, Job.type == "process_video")
+        .order_by(Job.updated_at.desc())
+    ).first()
+
+
+def _resolve_under_base(base_dir: Path, rel_path: str | None) -> Path | None:
+    if not rel_path:
+        return None
+    root = base_dir.resolve()
+    candidate = (root / rel_path).resolve()
+    if not candidate.is_relative_to(root):
+        return None
+    return candidate if candidate.exists() and candidate.is_file() else None
+
+
+@router.post("", status_code=201)
+def create_video_from_link(
+    payload: CreateVideoRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    if not payload.rights_confirmed:
+        raise http_error(
+            400,
+            "rights_required",
+            "Confirm that this is your video or you have permission to use it.",
+        )
+    try:
+        normalized_url = validate_youtube_url(payload.source_url)
+    except IngestError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+
+    title = (payload.title or "YouTube video").strip()[:300]
+    with DBSession(engine) as db:
+        video = Video(
+            user_id=current_user.id,
+            source_type="youtube",
+            source_url=normalized_url,
+            title=title,
+            status="waiting",
+            clip_count=payload.clip_count,
+            length_choice=payload.length_choice,
+            style=payload.style,
+            rights_confirmed=True,
+        )
+        db.add(video)
+        db.flush()
+        job = Job(
+            video_id=video.id,
+            type="process_video",
+            stage="get",
+            status="queued",
+            progress=0,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(video)
+        db.refresh(job)
+        return {"video": _serialize_video(video, job, 0), "job": _serialize_job(job)}
+
+
+@router.get("")
+def list_videos(
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        rows = list(
+            db.exec(
+                select(Video)
+                .where(Video.user_id == current_user.id)
+                .order_by(Video.created_at.desc())
+            ).all()
+        )
+        items: list[dict[str, Any]] = []
+        for video in rows:
+            job = _latest_process_job(db, video.id)
+            clip_total = len(
+                list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
+            )
+            items.append(_serialize_video(video, job, clip_total))
+    return {"videos": items}
+
+
+@router.get("/{video_id}")
+def get_video(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        video = db.exec(
+            select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        ).first()
+        if video is None:
+            raise not_found("Project was not found.")
+        job = _latest_process_job(db, video.id)
+        clip_total = len(
+            list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
+        )
+        return {"video": _serialize_video(video, job, clip_total), "job": _serialize_job(job)}
+
+
+@router.delete("/{video_id}")
+def delete_video(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, bool]:
+    with DBSession(engine) as db:
+        video = db.exec(
+            select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        ).first()
+        if video is None:
+            raise not_found("Project was not found.")
+        db.delete(video)
+        db.commit()
+
+    try:
+        safe_id = validate_video_id(video_id)
+        target = (videos_dir.resolve() / safe_id).resolve()
+        if target.is_relative_to(videos_dir.resolve()) and target.exists():
+            shutil.rmtree(target, ignore_errors=True)
+    except IngestError:
+        pass
+    return {"ok": True}
+
+
+@router.post("/{video_id}/retry")
+def retry_video(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        video = db.exec(
+            select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        ).first()
+        if video is None:
+            raise not_found("Project was not found.")
+        job = _latest_process_job(db, video.id)
+        if video.status != "failed" and (job is None or job.status not in ("failed", "cancelled")):
+            raise http_error(
+                400,
+                "cannot_retry",
+                "Only failed or cancelled projects can be retried.",
+            )
+        video.status = "waiting"
+        db.add(video)
+        if job is None:
+            job = Job(
+                video_id=video.id,
+                type="process_video",
+                stage="get",
+                status="queued",
+                attempts=0,
+                progress=0,
+            )
+        else:
+            job.status = "queued"
+            job.attempts = 0
+            job.error = None
+        db.add(job)
+        db.commit()
+        db.refresh(video)
+        db.refresh(job)
+        clip_total = len(
+            list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
+        )
+        return {"video": _serialize_video(video, job, clip_total), "job": _serialize_job(job)}
+
+
+@router.get("/{video_id}/clips")
+def list_video_clips(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    with DBSession(engine) as db:
+        rows = list(
+            db.exec(
+                select(Clip)
+                .where(Clip.video_id == video.id)
+                .order_by(Clip.score.desc())
+            ).all()
+        )
+    return {"clips": [_serialize_clip(c) for c in rows]}
+
+
+@router.get("/{video_id}/transcript")
+def get_video_transcript(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+    words = load_transcript(transcript_path)
+    sentences = build_sentences(words)
+    return {
+        "words": [
+            {
+                "i": w.i,
+                "start": w.start,
+                "end": w.end,
+                "text": w.text,
+                "probability": w.probability,
+            }
+            for w in words
+        ],
+        "sentences": [
+            {
+                "id": s.id,
+                "start": s.start,
+                "end": s.end,
+                "text": s.text,
+                "start_word_i": s.start_word_i,
+                "end_word_i": s.end_word_i,
+            }
+            for s in sentences
+        ],
+    }
+
+
+@router.post("/{video_id}/export")
+def export_clips_zip(
+    video_id: str,
+    payload: ExportClipsRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> FileResponse:
+    video = get_owned_video(engine, video_id, current_user.id)
+    with DBSession(engine) as db:
+        query = select(Clip).where(Clip.video_id == video.id)
+        if payload.clip_ids:
+            query = query.where(Clip.id.in_(payload.clip_ids))  # type: ignore[attr-defined]
+        else:
+            query = query.where(Clip.decision == "approved")
+        clips = list(db.exec(query.order_by(Clip.score.desc())).all())
+
+    if not clips:
+        raise http_error(
+            400,
+            "no_clips_to_export",
+            "Select at least one approved clip to export.",
+        )
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix="clipstudio_export_", suffix=".zip")
+    zip_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(zip_path, mode="w") as zf:
+            for idx, clip in enumerate(clips, start=1):
+                prefix = f"{idx:02d}-{safe_filename_slug(clip.headline, fallback='clip')}"
+                mp4 = _resolve_under_base(videos_dir, clip.file_path)
+                srt = _resolve_under_base(videos_dir, clip.srt_path)
+                thumb = _resolve_under_base(videos_dir, clip.thumb_path)
+                if mp4 is not None:
+                    zf.write(mp4, arcname=f"{prefix}.mp4", compress_type=zipfile.ZIP_STORED)
+                if srt is not None:
+                    zf.write(srt, arcname=f"{prefix}.srt", compress_type=zipfile.ZIP_DEFLATED)
+                if thumb is not None:
+                    zf.write(thumb, arcname=f"{prefix}.jpg", compress_type=zipfile.ZIP_DEFLATED)
+
+                hashtags = _safe_json(clip.hashtags, [])
+                tags_line = " ".join(str(t) for t in hashtags)
+                post_text = (
+                    f"{clip.headline}\n\n"
+                    f"{clip.description}\n\n"
+                    f"{tags_line}\n\n"
+                    f"Clip potential (estimate): {clip.score:.1f}/100\n"
+                )
+                zf.writestr(
+                    f"{prefix}.txt",
+                    post_text.encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+    except Exception:
+        os.close(tmp_fd)
+        zip_path.unlink(missing_ok=True)
+        raise
+
+    os.close(tmp_fd)
+    download_name = f"{safe_filename_slug(video.title, fallback='clips')}-clips.zip"
+    return FileResponse(
+        path=zip_path,
+        media_type="application/zip",
+        filename=download_name,
+        background=BackgroundTask(lambda: zip_path.unlink(missing_ok=True)),
+    )

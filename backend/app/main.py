@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.auth import router as auth_router
 from app.api.uploads import router as uploads_router
+from app.api.videos import router as videos_router
 from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
 from app.db import init_db
 
@@ -21,6 +22,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="ClipStudio API", lifespan=_lifespan)
 app.include_router(auth_router)
 app.include_router(uploads_router)
+app.include_router(videos_router)
 
 
 def error_response(

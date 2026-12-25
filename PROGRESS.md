@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.10b (Chunked Uploads API) done
-- **Next step:** Milestone 7 — Step 7.10c (Videos API: create/list/get/delete/retry/clips/transcript/export ZIP)
+- **Current step:** Milestone 7 — Step 7.10c (Videos API + export ZIP) done
+- **Next step:** Milestone 7 — Step 7.10d (Clips & Posts APIs: `PATCH /api/clips/{id}`, render trigger, thumbnail render, `/api/posts`)
 
 ## Done
 
@@ -84,7 +84,8 @@
   - **7.8 Sessions:** Added SHA-256-hashed session storage, `authenticate_user()`, `create_session()`, `get_user_by_session_token()`, `delete_session()`, `is_https_request()` (checks scheme + `X-Forwarded-Proto` for Tailscale), `set_session_cookie()` (`HttpOnly`, `SameSite=Lax`, `Secure` only on HTTPS), `clear_session_cookie()`, and `get_current_user()` in `auth.py` + test in `test_auth.py` (`f9399bb`).
   - **7.9 Protection:** Added `CSRF_HEADER_NAME` (`X-ClipStudio-Request`), `LoginRateLimiter` (5 failures -> 60s lockout, injectable clock), and `get_client_ip()` in `auth.py`. Added `error_response()`, top-level `HTTPException` error-envelope handler (`{"error":{"code","message"}}`), and `require_csrf_header` middleware blocking mutating `/api/` calls without `X-ClipStudio-Request` in `main.py` + tests in `test_auth.py` (`957db7c`).
   - **7.10a Auth API:** Added `backend/app/api/auth.py` (`POST /api/login`, `POST /api/logout`, `GET /api/me`), switched `get_current_user()` to depend on `get_engine`, added FastAPI startup `init_db()` lifespan in `main.py`, and added full endpoint test in `backend/tests/test_api_auth.py` (`7f6a6d0`).
-  - **7.10b Uploads API:** Added `backend/app/api/deps.py` (`get_videos_dir`, `get_uploads_dir`, `http_error`, `not_found`) and `backend/app/api/uploads.py` (`POST /api/uploads`, `GET /api/uploads/{id}`, `PUT /api/uploads/{id}/{chunk}`, `POST /api/uploads/{id}/complete` with 8 MB chunks, 4 GB limit, resume list, path-safe IDs, ownership 404, atomic join, media probe, `Video` + queued `Job` creation, temp cleanup) + full real-FFmpeg test in `tests/test_api_uploads.py`.
+  - **7.10b Uploads API:** Added `backend/app/api/deps.py` (`get_videos_dir`, `get_uploads_dir`, `http_error`, `not_found`) and `backend/app/api/uploads.py` (`POST /api/uploads`, `GET /api/uploads/{id}`, `PUT /api/uploads/{id}/{chunk}`, `POST /api/uploads/{id}/complete` with 8 MB chunks, 4 GB limit, resume list, path-safe IDs, ownership 404, atomic join, media probe, `Video` + queued `Job` creation, temp cleanup) + full real-FFmpeg test in `tests/test_api_uploads.py` (`fd778aa`).
+  - **7.10c Videos API:** Added `backend/app/api/videos.py` (`POST /api/videos`, `GET /api/videos`, `GET /api/videos/{id}`, `DELETE /api/videos/{id}`, `POST /api/videos/{id}/retry`, `GET /api/videos/{id}/clips`, `GET /api/videos/{id}/transcript`, `POST /api/videos/{id}/export` ZIP with safe filenames and temp cleanup), mounted in `main.py`, + test in `tests/test_api_videos.py`.
 
 ## Known problems / open notes
 
