@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 2 — Step 2.8 (`python -m app.cli ingest <file or link>`) done — Milestone 2 complete!
-- **Next step:** Milestone 3 — Step 3.1 (Extract audio: `ffmpeg -i work.mp4 -vn -ac 1 -ar 16000 audio.wav`)
+- **Current step:** Milestone 3 — Step 3.1 (Extract `audio.wav`) done
+- **Next step:** Milestone 3 — Step 3.2 (`uv add faster-whisper`)
 
 ## Done
 
@@ -31,7 +31,9 @@
   - **2.5 Download:** Added `YOUTUBE_FORMAT` (`bv*[height<=1080]+ba/b[height<=1080]`), `_find_downloaded_source()`, and `download_youtube_video()` (`--no-playlist`, `--merge-output-format mp4`, `--max-filesize 4G`, progress callback via `--progress-template`, `shell=False`, no cookies/proxies, cleanup on failure) plus unit tests and a real live download test (`jNQXAC9IVRw`) (`1e5c5de`).
   - **2.6 Working copy:** Added `WORK_VIDEO_FILTER`, `fps` parsing in `probe_media()`, and `make_working_copy()` (H.264 `libx264` CRF 20 `fast`, AAC 192k 48 kHz stereo, CFR 30 fps via `-fps_mode cfr`, caps landscape at 1920×1080 & portrait at 1080×1920 without upscaling, even dimensions, atomic `work.tmp.mp4` -> `work.mp4`, `shell=False`) with 3 real FFmpeg tests (`3746451`).
   - **2.7 Light preview:** Extracted shared `_transcode_video()` helper and added `PREVIEW_VIDEO_FILTER` + `make_preview_copy()` (`preview.mp4`, <=720p landscape or portrait, `libx264` `veryfast` CRF 28, AAC 96k, `-movflags +faststart`). Added real FFmpeg test confirming `moov` precedes `mdat` and 720p scaling for both landscape and portrait (`ad8cde5`).
-  - **2.8 Command:** Added `IngestResult`, `_looks_like_url()`, and `ingest()` in `backend/app/pipeline/ingest.py`, created `backend/app/cli.py` (`python -m app.cli ingest <file or link>`), and added 4 tests in `backend/tests/test_cli.py`. Verified live CLI runs on a short local file, upright portrait video, real YouTube video (`jNQXAC9IVRw`), and a wrong link.
+  - **2.8 Command:** Added `IngestResult`, `_looks_like_url()`, and `ingest()` in `backend/app/pipeline/ingest.py`, created `backend/app/cli.py` (`python -m app.cli ingest <file or link>`), and added 4 tests in `backend/tests/test_cli.py`. Verified live CLI runs on a short local file, upright portrait video, real YouTube video (`jNQXAC9IVRw`), and a wrong link (`ee0412a`).
+- **Milestone 3: Transcript**
+  - **3.1 Extract audio:** Added `backend/app/pipeline/transcribe.py` (`TranscribeError`, `extract_audio()` producing mono 16 kHz `pcm_s16le` `audio.wav` atomically with `shell=False`) and 2 real FFmpeg/ffprobe tests in `backend/tests/test_transcribe.py`. Extracted real `audio.wav` for `927546a61c48681f82bed37587fb1f62`.
 
 ## Known problems / open notes
 
