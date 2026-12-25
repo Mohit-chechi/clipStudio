@@ -204,6 +204,48 @@ def test_call_with_retries_rate_limit_backoff_and_max_5_tries() -> None:
     assert sleeps_fail == [1.0, 2.0, 4.0, 8.0]
 
 
+def test_ollama_structured_request_and_retry() -> None:
+    seen: list[tuple[str, dict[str, Any]]] = []
+    replies = iter(
+        [
+            {"response": "not json"},
+            {"response": json.dumps({"clips": [_sample_clip()]})},
+        ]
+    )
+
+    def _fake_post(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        seen.append((url, payload))
+        return next(replies)
+
+    provider = OllamaClipProvider(model="llama3.2:3b", post_json=_fake_post)
+    clips = provider.propose_clips(_sample_sentences(), count=4, length=(30, 60))
+
+    assert len(clips) == 1
+    assert clips[0].headline == "Why most plans fail"
+    assert len(seen) == 2
+    url, payload = seen[0]
+    assert url == "http://127.0.0.1:11434/api/generate"
+    assert payload["model"] == "llama3.2:3b"
+    assert payload["stream"] is False
+    assert payload["format"] == ClipProposalList.model_json_schema()
+    assert payload["options"] == {"temperature": 0.2}
+    assert "Choose up to 4 moments" in payload["prompt"]
+    assert "Your previous reply had an error:" in seen[1][1]["prompt"]
+
+
+def test_ollama_unreachable_preserves_plain_error() -> None:
+    def _down(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        raise LLMProviderError(
+            "ollama_unreachable",
+            "Could not connect to Ollama. Make sure Ollama is running and try again.",
+        )
+
+    provider = OllamaClipProvider(model="llama3.2:3b", post_json=_down)
+    with pytest.raises(LLMProviderError) as exc_info:
+        provider.propose_clips(_sample_sentences(), count=3, length=(30, 60))
+    assert exc_info.value.code == "ollama_unreachable"
+
+
 def test_real_providers_validate_settings_and_do_not_fake_results() -> None:
     sents = _sample_sentences()
 
@@ -212,7 +254,3 @@ def test_real_providers_validate_settings_and_do_not_fake_results() -> None:
 
     with pytest.raises(SettingsError):
         OllamaClipProvider().propose_clips(sents, 3, (30, 60))
-
-    with pytest.raises(LLMProviderError) as exc_info:
-        OllamaClipProvider(model="m").propose_clips(sents, 3, (30, 60))
-    assert exc_info.value.code == "ollama_not_wired"

@@ -129,6 +129,8 @@ def call_with_retries(
     while True:
         try:
             raw_text = send(prompt)
+        except LLMProviderError:
+            raise
         except Exception as exc:
             if is_rate_limit_error(exc):
                 rate_limit_attempts += 1
