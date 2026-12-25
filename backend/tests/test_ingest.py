@@ -20,6 +20,7 @@ from app.pipeline.ingest import (
     generate_video_id,
     get_video_dir,
     ingest_local_file,
+    make_preview_copy,
     make_working_copy,
     validate_media_info,
     validate_video_id,
@@ -559,3 +560,35 @@ def test_make_working_copy_failure_cleans_temp_file(tmp_path: Path) -> None:
     assert exc_info.value.code == "transcode_failed"
     assert not (video_dir / "work.tmp.mp4").exists()
     assert not (video_dir / "work.mp4").exists()
+
+
+def test_make_preview_copy_caps_720p_and_uses_faststart(tmp_path: Path) -> None:
+    land_work = _make_test_video(
+        tmp_path / "land_work.mp4", duration=1, size="1920x1080", rate=30
+    )
+    land_dir = tmp_path / "land_out"
+    land_dir.mkdir()
+    preview = make_preview_copy(land_work, land_dir)
+
+    assert preview.source_path == land_dir / "preview.mp4"
+    assert not (land_dir / "preview.tmp.mp4").exists()
+    assert preview.video_codec == "h264"
+    assert preview.audio_codec == "aac"
+    assert preview.width == 1280
+    assert preview.height == 720
+
+    # Faststart puts the `moov` box before `mdat` so browsers can seek immediately.
+    raw = preview.source_path.read_bytes()
+    assert raw.find(b"moov") != -1
+    assert raw.find(b"mdat") != -1
+    assert raw.find(b"moov") < raw.find(b"mdat")
+
+    # Upright portrait stays portrait capped at 720x1280.
+    port_work = _make_test_video(
+        tmp_path / "port_work.mp4", duration=1, size="1080x1920", rate=30
+    )
+    port_dir = tmp_path / "port_out"
+    port_dir.mkdir()
+    port_preview = make_preview_copy(port_work, port_dir)
+    assert port_preview.width == 720
+    assert port_preview.height == 1280

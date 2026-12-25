@@ -28,6 +28,12 @@ WORK_VIDEO_FILTER = (
     "force_original_aspect_ratio=decrease,"
     "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 )
+PREVIEW_VIDEO_FILTER = (
+    "scale='if(gt(iw,ih),min(iw,1280),min(iw,720))':"
+    "'if(gt(iw,ih),min(ih,720),min(ih,1280))':"
+    "force_original_aspect_ratio=decrease,"
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+)
 
 _ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
 ALLOWED_YOUTUBE_HOSTS = frozenset(
@@ -559,10 +565,17 @@ def download_youtube_video(
     return video_id, video_dir, info, media_info
 
 
-def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
-    """Convert `source_path` to `video_dir/work.mp4` (H.264, AAC, CFR 30 fps, <=1080p)."""
-    work_path = video_dir / "work.mp4"
-    tmp_path = video_dir / "work.tmp.mp4"
+def _transcode_video(
+    input_path: Path,
+    output_path: Path,
+    *,
+    video_filter: str,
+    preset: str,
+    crf: str,
+    audio_bitrate: str,
+    error_message: str,
+) -> MediaInfo:
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
 
     cmd = [
         "ffmpeg",
@@ -571,13 +584,13 @@ def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
         "error",
         "-y",
         "-i",
-        str(source_path),
+        str(input_path),
         "-map",
         "0:v:0",
         "-map",
         "0:a:0",
         "-vf",
-        WORK_VIDEO_FILTER,
+        video_filter,
         "-fps_mode",
         "cfr",
         "-r",
@@ -585,15 +598,15 @@ def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
         "-c:v",
         "libx264",
         "-preset",
-        "fast",
+        preset,
         "-crf",
-        "20",
+        crf,
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        audio_bitrate,
         "-ar",
         "48000",
         "-ac",
@@ -614,11 +627,8 @@ def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
             shell=False,
         )
         if result.returncode != 0:
-            raise IngestError(
-                "transcode_failed",
-                "Could not prepare this video for clipping.",
-            )
-        tmp_path.replace(work_path)
+            raise IngestError("transcode_failed", error_message)
+        tmp_path.replace(output_path)
     except FileNotFoundError as exc:
         tmp_path.unlink(missing_ok=True)
         raise IngestError(
@@ -629,4 +639,30 @@ def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
         tmp_path.unlink(missing_ok=True)
         raise
 
-    return probe_media(work_path)
+    return probe_media(output_path)
+
+
+def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
+    """Convert `source_path` to `video_dir/work.mp4` (H.264, AAC, CFR 30 fps, <=1080p)."""
+    return _transcode_video(
+        source_path,
+        video_dir / "work.mp4",
+        video_filter=WORK_VIDEO_FILTER,
+        preset="fast",
+        crf="20",
+        audio_bitrate="192k",
+        error_message="Could not prepare this video for clipping.",
+    )
+
+
+def make_preview_copy(work_path: Path, video_dir: Path) -> MediaInfo:
+    """Create lightweight `video_dir/preview.mp4` (<=720p, H.264/AAC, `+faststart`)."""
+    return _transcode_video(
+        work_path,
+        video_dir / "preview.mp4",
+        video_filter=PREVIEW_VIDEO_FILTER,
+        preset="veryfast",
+        crf="28",
+        audio_bitrate="96k",
+        error_message="Could not create the browser preview video.",
+    )
