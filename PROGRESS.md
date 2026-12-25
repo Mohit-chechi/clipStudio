@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 2 — Step 2.7 (`preview.mp4` 720p faststart) done
-- **Next step:** Milestone 2 — Step 2.8 (`python -m app.cli ingest <file or link>`)
+- **Current step:** Milestone 2 — Step 2.8 (`python -m app.cli ingest <file or link>`) done — Milestone 2 complete!
+- **Next step:** Milestone 3 — Step 3.1 (Extract audio: `ffmpeg -i work.mp4 -vn -ac 1 -ar 16000 audio.wav`)
 
 ## Done
 
@@ -30,7 +30,8 @@
   - **2.4 Read before downloading:** Installed `yt-dlp[default]` (`2026.12.12` + `yt-dlp-ejs 0.9.0`, locked in `uv.lock`). Added `YouTubeInfo`, `_map_ytdlp_error()`, and `fetch_youtube_info()` (`--dump-single-json --no-playlist`, `shell=False`, no cookies/proxies, refuses live/upcoming/>2h) with 9 new unit tests + live metadata check (`jNQXAC9IVRw`) (`3c319a6`).
   - **2.5 Download:** Added `YOUTUBE_FORMAT` (`bv*[height<=1080]+ba/b[height<=1080]`), `_find_downloaded_source()`, and `download_youtube_video()` (`--no-playlist`, `--merge-output-format mp4`, `--max-filesize 4G`, progress callback via `--progress-template`, `shell=False`, no cookies/proxies, cleanup on failure) plus unit tests and a real live download test (`jNQXAC9IVRw`) (`1e5c5de`).
   - **2.6 Working copy:** Added `WORK_VIDEO_FILTER`, `fps` parsing in `probe_media()`, and `make_working_copy()` (H.264 `libx264` CRF 20 `fast`, AAC 192k 48 kHz stereo, CFR 30 fps via `-fps_mode cfr`, caps landscape at 1920×1080 & portrait at 1080×1920 without upscaling, even dimensions, atomic `work.tmp.mp4` -> `work.mp4`, `shell=False`) with 3 real FFmpeg tests (`3746451`).
-  - **2.7 Light preview:** Extracted shared `_transcode_video()` helper and added `PREVIEW_VIDEO_FILTER` + `make_preview_copy()` (`preview.mp4`, <=720p landscape or portrait, `libx264` `veryfast` CRF 28, AAC 96k, `-movflags +faststart`). Added real FFmpeg test confirming `moov` precedes `mdat` and 720p scaling for both landscape and portrait.
+  - **2.7 Light preview:** Extracted shared `_transcode_video()` helper and added `PREVIEW_VIDEO_FILTER` + `make_preview_copy()` (`preview.mp4`, <=720p landscape or portrait, `libx264` `veryfast` CRF 28, AAC 96k, `-movflags +faststart`). Added real FFmpeg test confirming `moov` precedes `mdat` and 720p scaling for both landscape and portrait (`ad8cde5`).
+  - **2.8 Command:** Added `IngestResult`, `_looks_like_url()`, and `ingest()` in `backend/app/pipeline/ingest.py`, created `backend/app/cli.py` (`python -m app.cli ingest <file or link>`), and added 4 tests in `backend/tests/test_cli.py`. Verified live CLI runs on a short local file, upright portrait video, real YouTube video (`jNQXAC9IVRw`), and a wrong link.
 
 ## Known problems / open notes
 

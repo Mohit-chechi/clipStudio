@@ -75,6 +75,21 @@ class YouTubeInfo:
     channel: str | None
 
 
+@dataclass(frozen=True)
+class IngestResult:
+    video_id: str
+    video_dir: Path
+    source_type: str
+    title: str
+    source_path: Path
+    work_path: Path
+    preview_path: Path
+    duration: float
+    width: int
+    height: int
+    fps: float | None
+
+
 def generate_video_id() -> str:
     """Return a random 32-character lowercase hex id (never derived from user text)."""
     return secrets.token_hex(16)
@@ -665,4 +680,73 @@ def make_preview_copy(work_path: Path, video_dir: Path) -> MediaInfo:
         crf="28",
         audio_bitrate="96k",
         error_message="Could not create the browser preview video.",
+    )
+
+
+def _looks_like_url(target: str) -> bool:
+    stripped = target.strip()
+    lower = stripped.lower()
+    if "://" in lower or lower.startswith(("javascript:", "//")):
+        return True
+    return not Path(stripped).exists() and lower.startswith(
+        ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+    )
+
+
+def ingest(
+    target: str,
+    *,
+    base_dir: Path = VIDEOS_DIR,
+    allow_youtube_links: bool | None = None,
+    on_status: Callable[[str], None] | None = None,
+    on_progress: Callable[[float], None] | None = None,
+) -> IngestResult:
+    """Ingest a local file or YouTube link into `base_dir/<id>/` with work + preview copies."""
+    cleaned = target.strip()
+    if not cleaned:
+        raise IngestError("invalid_input", "Please provide a video file or YouTube link.")
+
+    if _looks_like_url(cleaned):
+        if on_status:
+            on_status("Checking and downloading YouTube video...")
+        video_id, video_dir, yt_info, src_info = download_youtube_video(
+            cleaned,
+            base_dir=base_dir,
+            allow_youtube_links=allow_youtube_links,
+            on_progress=on_progress,
+        )
+        source_type = "youtube"
+        title = yt_info.title
+    else:
+        src_path = Path(cleaned)
+        if on_status:
+            on_status("Copying and checking local video...")
+        video_id, video_dir, src_info = ingest_local_file(src_path, base_dir=base_dir)
+        source_type = "file"
+        title = src_path.stem or "Untitled video"
+
+    try:
+        if on_status:
+            on_status("Making working copy (work.mp4)...")
+        work_info = make_working_copy(src_info.source_path, video_dir)
+
+        if on_status:
+            on_status("Making preview copy (preview.mp4)...")
+        preview_info = make_preview_copy(work_info.source_path, video_dir)
+    except Exception:
+        shutil.rmtree(video_dir, ignore_errors=True)
+        raise
+
+    return IngestResult(
+        video_id=video_id,
+        video_dir=video_dir,
+        source_type=source_type,
+        title=title,
+        source_path=src_info.source_path,
+        work_path=work_info.source_path,
+        preview_path=preview_info.source_path,
+        duration=work_info.duration,
+        width=work_info.width,
+        height=work_info.height,
+        fps=work_info.fps,
     )
