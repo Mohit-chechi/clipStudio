@@ -3,10 +3,22 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
-from app.config import VIDEOS_DIR, SettingsError
+from app.config import VIDEOS_DIR, SettingsError, settings
+from app.pipeline.captions import (
+    CAPTION_STYLES,
+    CaptionPosition,
+    CaptionStyle,
+    wrap_headline,
+    write_ass_captions,
+    write_srt_captions,
+)
+from app.pipeline.crop import CropError
 from app.pipeline.ingest import IngestError, get_video_dir, ingest
+from app.pipeline.render import RenderError, burn_in_captions, render_tracked_vertical
 from app.pipeline.select import save_clips, select_clips
+from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
 from app.pipeline.transcribe import (
     TranscribeError,
     build_sentences,
@@ -61,6 +73,39 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=tuple(LENGTH_CHOICES.keys()),
         default="medium",
         help="Target clip length preset",
+    )
+
+    run_parser = subparsers.add_parser(
+        "run",
+        help="Run the full pipeline: get video, transcribe, choose, render, caption, thumbnails",
+    )
+    run_parser.add_argument(
+        "target",
+        help="Path to a local video file or an https:// YouTube link",
+    )
+    run_parser.add_argument(
+        "--count",
+        type=int,
+        default=5,
+        help="Maximum clips to keep (2 to 10)",
+    )
+    run_parser.add_argument(
+        "--length",
+        choices=tuple(LENGTH_CHOICES.keys()),
+        default="medium",
+        help="Target clip length preset",
+    )
+    run_parser.add_argument(
+        "--style",
+        choices=tuple(CAPTION_STYLES.keys()),
+        default="bold_pop",
+        help="Caption style preset",
+    )
+    run_parser.add_argument(
+        "--position",
+        choices=("lower", "middle"),
+        default="lower",
+        help="Vertical caption placement",
     )
     return parser
 
@@ -158,6 +203,128 @@ def _cmd_select(video_id: str, count: int, length_key: str) -> int:
     return 0
 
 
+def _cmd_run(
+    target: str,
+    count: int,
+    length_key: str,
+    style: CaptionStyle,
+    position: CaptionPosition,
+) -> int:
+    if not 2 <= count <= 10:
+        print("Error: --count must be between 2 and 10.", file=sys.stderr)
+        return 1
+
+    # Fail fast before downloading/transcribing if LLM configuration is missing.
+    provider = get_clip_provider()
+    if provider.name in ("gemini", "ollama"):
+        settings.require_for(provider.name)
+
+    print("1/5 Getting your video...", flush=True)
+    last_dl_pct = -10
+
+    def _on_dl_progress(pct: float) -> None:
+        nonlocal last_dl_pct
+        rounded = int(pct)
+        if rounded == 100 or rounded - last_dl_pct >= 10:
+            last_dl_pct = rounded
+            print(f"    Downloading {rounded}%", flush=True)
+
+    ingested = ingest(
+        target,
+        base_dir=VIDEOS_DIR,
+        on_status=lambda msg: print(f"    {msg}", flush=True),
+        on_progress=_on_dl_progress,
+    )
+    video_dir = ingested.video_dir
+
+    print("2/5 Writing the transcript...", flush=True)
+    last_tr_pct = -1
+
+    def _on_tr_progress(pct: float) -> None:
+        nonlocal last_tr_pct
+        rounded = int(pct)
+        if rounded != last_tr_pct:
+            last_tr_pct = rounded
+            print(f"    Transcribing {rounded}%", flush=True)
+
+    transcript = transcribe_video(video_dir, on_progress=_on_tr_progress)
+    print(
+        f"    {len(transcript.words)} words, {len(transcript.sentences)} sentences "
+        f"({transcript.elapsed_seconds:.2f}s)",
+        flush=True,
+    )
+
+    print("3/5 Finding the best moments...", flush=True)
+    clips = select_clips(
+        transcript.words,
+        transcript.sentences,
+        provider,
+        count=count,
+        length=LENGTH_CHOICES[length_key],
+        video_duration=ingested.duration,
+    )
+    clips_json = save_clips(video_dir, clips)
+    if not clips:
+        print("No clips met the length and quality rules.")
+        print(f"Saved: {clips_json}")
+        return 0
+    if len(clips) == 1:
+        print("    Only 1 good moment matched the rules.")
+    else:
+        print(f"    Kept {len(clips)} ranked clip(s).")
+
+    print("4/5 Making vertical clips with captions...", flush=True)
+    rendered_items: list[tuple[int, str, float, Path, Path, Path]] = []
+    for idx, clip in enumerate(clips, start=1):
+        clip_dir = video_dir / "clips" / f"clip_{idx:02d}"
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        raw_path = clip_dir / "raw.mp4"
+        ass_path = clip_dir / "captions.ass"
+        final_mp4 = clip_dir / "clip.mp4"
+        srt_path = clip_dir / "captions.srt"
+        thumb_path = clip_dir / "thumbnail.jpg"
+
+        print(f"    Clip #{idx}: {clip.headline} ({clip.start:.1f}s -> {clip.end:.1f}s)", flush=True)
+        render_tracked_vertical(ingested.work_path, clip.start, clip.end, raw_path)
+        write_ass_captions(
+            transcript.words,
+            clip.start,
+            clip.end,
+            ass_path,
+            style=style,
+            caption_position=position,
+            headline=clip.headline,
+        )
+        burn_in_captions(raw_path, ass_path, final_mp4)
+        write_srt_captions(transcript.words, clip.start, clip.end, srt_path)
+
+        # Pick clean frames BEFORE captions/headline are drawn.
+        candidates = select_best_frames(raw_path, clip_dir / "frames", keep=3)
+        headline_lines = wrap_headline(clip.headline)
+        line1 = headline_lines[0] if headline_lines else clip.headline
+        line2 = headline_lines[1] if len(headline_lines) > 1 else ""
+        render_thumbnail(
+            candidates[0].path,
+            thumb_path,
+            line1=line1,
+            line2=line2,
+            position="top",
+        )
+        raw_path.unlink(missing_ok=True)
+        rendered_items.append((idx, clip.headline, clip.score, final_mp4, srt_path, thumb_path))
+
+    print("5/5 Finished!")
+    print(f"  Video ID: {ingested.video_id}")
+    print(f"  Folder:   {video_dir}")
+    print(f"  Clips JSON: {clips_json}")
+    for idx, headline, score, mp4_path, srt_path, thumb_path in rendered_items:
+        print(f"\n  #{idx}  Clip potential: {score:.1f}/100 — {headline}")
+        print(f"      Video: {mp4_path}")
+        print(f"      SRT:   {srt_path}")
+        print(f"      Thumb: {thumb_path}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
@@ -167,7 +334,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_transcribe(args.video_id)
         if args.command == "select":
             return _cmd_select(args.video_id, args.count, args.length)
-    except (IngestError, TranscribeError, LLMProviderError, SettingsError) as exc:
+        if args.command == "run":
+            return _cmd_run(
+                args.target,
+                args.count,
+                args.length,
+                args.style,
+                args.position,
+            )
+    except (
+        IngestError,
+        TranscribeError,
+        LLMProviderError,
+        SettingsError,
+        RenderError,
+        CropError,
+        ThumbnailError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     return 1
