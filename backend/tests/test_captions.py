@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from app.pipeline.captions import CaptionGroup, group_caption_words
+from pathlib import Path
+
+from app.pipeline.captions import (
+    ASS_YELLOW,
+    CaptionGroup,
+    build_ass_content,
+    format_ass_time,
+    group_caption_words,
+    write_ass_captions,
+)
 from app.pipeline.transcribe import Word
 
 
@@ -50,3 +59,36 @@ def test_group_caption_words_punctuation_and_pause_boundaries() -> None:
         'then go!"',
         "Yes",
     ]
+
+
+def test_format_ass_time_rollover_and_clamping() -> None:
+    assert format_ass_time(-1.0) == "0:00:00.00"
+    assert format_ass_time(0.0) == "0:00:00.00"
+    assert format_ass_time(59.999) == "0:01:00.00"
+    assert format_ass_time(3661.25) == "1:01:01.25"
+
+
+def test_build_and_write_ass_captions_relative_to_zero(tmp_path: Path) -> None:
+    words = [
+        _w(0, 10.0, 10.3, "Before"),
+        _w(1, 30.2, 30.5, "Watch"),
+        _w(2, 30.55, 30.9, "this"),
+        _w(3, 30.9, 31.3, "{trick}!"),
+        _w(4, 40.0, 40.4, "After"),
+    ]
+
+    content = build_ass_content(words, clip_start=30.0, clip_end=35.0)
+    assert "PlayResX: 1080" in content
+    assert "PlayResY: 1920" in content
+    assert "Montserrat ExtraBold" in content
+
+    dialogues = [line for line in content.splitlines() if line.startswith("Dialogue:")]
+    assert len(dialogues) == 3  # exactly 1 line per spoken word inside [30, 35]
+    assert "0:00:00.20," in dialogues[0]
+    assert f"{{\\c{ASS_YELLOW}}}Watch{{\\r}} this (trick)!" in dialogues[0]
+    assert f"Watch {{\\c{ASS_YELLOW}}}this{{\\r}} (trick)!" in dialogues[1]
+    assert f"Watch this {{\\c{ASS_YELLOW}}}(trick)!{{\\r}}" in dialogues[2]
+
+    out = write_ass_captions(words, 30.0, 35.0, tmp_path / "captions.ass")
+    assert out.exists()
+    assert not (tmp_path / "captions.tmp.ass").exists()
