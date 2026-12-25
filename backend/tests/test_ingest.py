@@ -4,16 +4,18 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
 from app.pipeline.ingest import (
     MAX_DURATION_SECONDS,
     MAX_FILE_BYTES,
+    YOUTUBE_FORMAT,
     IngestError,
     MediaInfo,
     create_video_dir,
+    download_youtube_video,
     fetch_youtube_info,
     generate_video_id,
     get_video_dir,
@@ -396,3 +398,102 @@ def test_fetch_youtube_info_disabled_never_calls_ytdlp() -> None:
             runner=_should_not_run,
         )
     assert exc_info.value.code == "youtube_links_disabled"
+
+
+class _FakePopen:
+    def __init__(self, lines: list[str], returncode: int, on_start: Any = None) -> None:
+        self.stdout = iter(lines)
+        self._returncode = returncode
+        self._on_start = on_start
+
+    def __enter__(self) -> Self:
+        if self._on_start is not None:
+            self._on_start()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def wait(self) -> int:
+        return self._returncode
+
+
+def test_download_youtube_video_reports_progress_and_validates(tmp_path: Path) -> None:
+    sample = _make_test_video(tmp_path / "sample.mp4", duration=2)
+    videos_root = tmp_path / "videos"
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Sample YT Video",
+            "duration": 2,
+            "is_live": False,
+            "live_status": "not_live",
+        }
+    )
+    seen_progress: list[float] = []
+
+    def _fake_popen(cmd: list[str], **kwargs: Any) -> _FakePopen:
+        assert kwargs.get("shell") is False
+        assert "--no-playlist" in cmd
+        assert "--format" in cmd and YOUTUBE_FORMAT in cmd
+        assert "--merge-output-format" in cmd and "mp4" in cmd
+        assert "--cookies" not in cmd
+        assert "--proxy" not in cmd
+        out_idx = cmd.index("--output") + 1
+        out_path = Path(cmd[out_idx].replace("%(ext)s", "mp4"))
+
+        def _write_file() -> None:
+            out_path.write_bytes(sample.read_bytes())
+
+        return _FakePopen(
+            lines=[" 12.5%\n", " 55.0%\n", "100.0%\n"],
+            returncode=0,
+            on_start=_write_file,
+        )
+
+    vid, folder, yt_info, media_info = download_youtube_video(
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        base_dir=videos_root,
+        allow_youtube_links=True,
+        on_progress=seen_progress.append,
+        info_runner=_fake_runner(stdout=payload),
+        popen_factory=_fake_popen,
+    )
+
+    assert re.fullmatch(r"[0-9a-f]{32}", vid)
+    assert folder.exists()
+    assert yt_info.title == "Sample YT Video"
+    assert media_info.source_path == folder / "source.mp4"
+    assert seen_progress == [12.5, 55.0, 100.0]
+
+
+def test_download_youtube_video_failure_cleans_up_folder(tmp_path: Path) -> None:
+    videos_root = tmp_path / "videos"
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Huge video",
+            "duration": 60,
+            "is_live": False,
+            "live_status": "not_live",
+        }
+    )
+
+    def _fail_popen(cmd: list[str], **kwargs: Any) -> _FakePopen:
+        return _FakePopen(
+            lines=["ERROR: File is larger than max-filesize (4294967296 bytes)\n"],
+            returncode=1,
+        )
+
+    with pytest.raises(IngestError) as exc_info:
+        download_youtube_video(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            base_dir=videos_root,
+            allow_youtube_links=True,
+            info_runner=_fake_runner(stdout=payload),
+            popen_factory=_fail_popen,
+        )
+
+    assert exc_info.value.code == "file_too_large"
+    assert exc_info.value.message == "This file is larger than 4 GB."
+    assert list(videos_root.iterdir()) == []

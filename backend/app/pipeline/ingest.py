@@ -16,9 +16,12 @@ from app.config import VIDEOS_DIR, settings
 
 VIDEO_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_PROGRESS_PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 
 MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
 MAX_DURATION_SECONDS = 2 * 60 * 60  # 2 hours
+
+YOUTUBE_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]"
 
 _ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
 ALLOWED_YOUTUBE_HOSTS = frozenset(
@@ -302,6 +305,8 @@ def validate_youtube_url(
 
 def _map_ytdlp_error(stderr: str) -> IngestError:
     text = (stderr or "").lower()
+    if "larger than max-filesize" in text:
+        return IngestError("file_too_large", "This file is larger than 4 GB.")
     if any(
         hint in text
         for hint in (
@@ -429,3 +434,98 @@ def fetch_youtube_info(
         live_status=str(live_status) if live_status else None,
         channel=channel,
     )
+
+
+def _find_downloaded_source(video_dir: Path) -> Path:
+    preferred = video_dir / "source.mp4"
+    if preferred.exists() and preferred.is_file():
+        return preferred
+    candidates = [
+        p
+        for p in sorted(video_dir.iterdir())
+        if p.is_file()
+        and p.stem == "source"
+        and p.suffix.lower() not in {".part", ".ytdl", ".temp"}
+    ]
+    if not candidates:
+        raise IngestError(
+            "youtube_download_failed",
+            "The YouTube video could not be saved. Please try again.",
+        )
+    return candidates[0]
+
+
+def download_youtube_video(
+    raw_url: str,
+    *,
+    base_dir: Path = VIDEOS_DIR,
+    allow_youtube_links: bool | None = None,
+    on_progress: Callable[[float], None] | None = None,
+    info_runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    popen_factory: Callable[..., Any] = subprocess.Popen,
+) -> tuple[str, Path, YouTubeInfo, MediaInfo]:
+    """Validate, inspect, download (<=1080p MP4), and probe a YouTube video."""
+    info = fetch_youtube_info(
+        raw_url,
+        allow_youtube_links=allow_youtube_links,
+        runner=info_runner,
+    )
+
+    video_id, video_dir = create_video_dir(base_dir=base_dir)
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--no-playlist",
+        "--no-warnings",
+        "--newline",
+        "--progress-template",
+        "download:%(progress._percent_str)s",
+        "--format",
+        YOUTUBE_FORMAT,
+        "--merge-output-format",
+        "mp4",
+        "--max-filesize",
+        "4G",
+        "--output",
+        str(video_dir / "source.%(ext)s"),
+        "--",
+        info.url,
+    ]
+
+    output_lines: list[str] = []
+    try:
+        with popen_factory(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            shell=False,
+        ) as proc:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    match = _PROGRESS_PERCENT_RE.search(stripped)
+                    if match and "ERROR:" not in stripped:
+                        pct = max(0.0, min(100.0, float(match.group(1))))
+                        if on_progress is not None:
+                            on_progress(pct)
+                    else:
+                        output_lines.append(stripped)
+            returncode = proc.wait()
+
+        if returncode != 0:
+            raise _map_ytdlp_error("\n".join(output_lines))
+
+        source_path = _find_downloaded_source(video_dir)
+        media_info = probe_media(source_path)
+        validate_media_info(media_info)
+    except Exception:
+        shutil.rmtree(video_dir, ignore_errors=True)
+        raise
+
+    return video_id, video_dir, info, media_info
