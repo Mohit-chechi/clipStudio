@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 2 — Step 2.2 (Local file copy & `ffprobe` validation) done
-- **Next step:** Milestone 2 — Step 2.3 (Check the YouTube link allowlist)
+- **Current step:** Milestone 2 — Step 2.3 (YouTube link validation) done
+- **Next step:** Milestone 2 — Step 2.4 (Read YouTube video metadata with `yt-dlp --dump-single-json --no-playlist`)
 
 ## Done
 
@@ -25,7 +25,8 @@
   - **1.9 Connect them + `/styleguide`:** Added Vite `/api` proxy to `http://127.0.0.1:8000` in `vite.config.ts`, added shadcn UI components (`card`, `input`, `label`, `dialog`, `progress`, `badge`, `skeleton`), created `ScoreRing`, `StatusChip`, and `Styleguide` page (`/styleguide`), removed unused `src/App.css`, and verified live proxy (`{"status":"ok"}` on both 8000 and 5173), `npm run build`, `npm run lint` (0 errors), `pytest` (8 passed), and `ruff check` (`0fe5053`).
 - **Milestone 2: Get the video**
   - **2.1 One folder per video:** Added `backend/app/pipeline/__init__.py`, `backend/app/pipeline/ingest.py` (`generate_video_id`, `validate_video_id`, `get_video_dir`, `create_video_dir`, `IngestError`), and tests in `backend/tests/test_ingest.py` (`2022d91`).
-  - **2.2 Local file:** Extended `backend/app/pipeline/ingest.py` with `MediaInfo`, `probe_media()` (`ffprobe` JSON, `shell=False`), `validate_media_info()` (4 GB & 2-hour limits, video + audio required, exact guide messages), and `ingest_local_file()` (copies to `source<safe_ext>`, cleans up folder on failure). Added real FFmpeg/ffprobe tests in `backend/tests/test_ingest.py`.
+  - **2.2 Local file:** Extended `backend/app/pipeline/ingest.py` with `MediaInfo`, `probe_media()` (`ffprobe` JSON, `shell=False`), `validate_media_info()` (4 GB & 2-hour limits, video + audio required, exact guide messages), and `ingest_local_file()` (copies to `source<safe_ext>`, cleans up folder on failure). Added real FFmpeg/ffprobe tests in `backend/tests/test_ingest.py` (`c472ffd`).
+  - **2.3 Check the link:** Added `validate_youtube_url()` in `backend/app/pipeline/ingest.py` (HTTPS only, exact host allowlist `youtube.com`/`www.youtube.com`/`m.youtube.com`/`youtu.be`, blocks userinfo/ports/playlists/bad IDs, honors `ALLOW_YOUTUBE_LINKS`, normalizes to single-video URL) and 27 new test cases in `backend/tests/test_ingest.py`.
 
 ## Known problems / open notes
 

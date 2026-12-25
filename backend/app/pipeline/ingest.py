@@ -8,15 +8,20 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
-from app.config import VIDEOS_DIR
+from app.config import VIDEOS_DIR, settings
 
 VIDEO_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
 MAX_DURATION_SECONDS = 2 * 60 * 60  # 2 hours
 
 _ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
+ALLOWED_YOUTUBE_HOSTS = frozenset(
+    {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
+)
 
 
 class IngestError(RuntimeError):
@@ -197,3 +202,86 @@ def ingest_local_file(
         raise
 
     return video_id, video_dir, info
+
+
+def validate_youtube_url(
+    raw_url: str,
+    *,
+    allow_youtube_links: bool | None = None,
+) -> str:
+    """Allow only HTTPS YouTube video links when `ALLOW_YOUTUBE_LINKS` is enabled.
+
+    Returns a normalized single-video URL (`https://www.youtube.com/watch?v=<id>`).
+    """
+    enabled = (
+        settings.allow_youtube_links
+        if allow_youtube_links is None
+        else allow_youtube_links
+    )
+    if not enabled:
+        raise IngestError(
+            "youtube_links_disabled",
+            "YouTube links are turned off. Upload a video file instead.",
+        )
+
+    url = raw_url.strip() if isinstance(raw_url, str) else ""
+    if not url or any(ch.isspace() for ch in url):
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a valid YouTube video link.",
+        )
+
+    parsed = urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise IngestError(
+            "invalid_youtube_url",
+            "Only https:// YouTube links are allowed.",
+        )
+
+    if parsed.username is not None or parsed.password is not None:
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a valid YouTube video link.",
+        )
+
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a valid YouTube video link.",
+        ) from exc
+
+    if port not in (None, 443):
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a valid YouTube video link.",
+        )
+
+    host = (parsed.hostname or "").lower()
+    if host not in ALLOWED_YOUTUBE_HOSTS:
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a link from youtube.com or youtu.be.",
+        )
+
+    parts = [p for p in parsed.path.split("/") if p]
+    yt_id: str | None = None
+
+    if host == "youtu.be":
+        if len(parts) == 1:
+            yt_id = parts[0]
+    elif parts == ["watch"]:
+        values = parse_qs(parsed.query).get("v") or []
+        if len(values) >= 1:
+            yt_id = values[0]
+    elif len(parts) == 2 and parts[0] in {"shorts", "embed", "live"}:
+        yt_id = parts[1]
+
+    if not yt_id or not YOUTUBE_VIDEO_ID_PATTERN.fullmatch(yt_id):
+        raise IngestError(
+            "invalid_youtube_url",
+            "Please paste a link to a single YouTube video.",
+        )
+
+    return f"https://www.youtube.com/watch?v={yt_id}"

@@ -17,6 +17,7 @@ from app.pipeline.ingest import (
     ingest_local_file,
     validate_media_info,
     validate_video_id,
+    validate_youtube_url,
 )
 
 
@@ -182,3 +183,81 @@ def test_validate_media_info_limits(tmp_path: Path) -> None:
             MediaInfo(**{**base.__dict__, "size_bytes": MAX_FILE_BYTES + 1})
         )
     assert exc_info.value.code == "file_too_large"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            "  https://youtube.com/watch?v=abcDEF_1234&list=PL123&t=42  ",
+            "https://www.youtube.com/watch?v=abcDEF_1234",
+        ),
+        (
+            "https://m.youtube.com/watch?v=-_123456789",
+            "https://www.youtube.com/watch?v=-_123456789",
+        ),
+        (
+            "https://youtu.be/dQw4w9WgXcQ?si=tracking123",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            "https://www.youtube.com/embed/dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+        (
+            "https://www.youtube.com/live/dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ),
+    ],
+)
+def test_validate_youtube_url_accepts_allowed_https_links(
+    raw: str, expected: str
+) -> None:
+    assert validate_youtube_url(raw, allow_youtube_links=True) == expected
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "not a url",
+        "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "ftp://youtube.com/watch?v=dQw4w9WgXcQ",
+        "file:///C:/videos/test.mp4",
+        "javascript:alert(1)",
+        "//www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com@evil.com/watch?v=dQw4w9WgXcQ",
+        "https://evil-youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+        "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com:8443/watch?v=dQw4w9WgXcQ",
+        "https://www.youtube.com/",
+        "https://www.youtube.com/playlist?list=PL123456",
+        "https://www.youtube.com/@somechannel",
+        "https://www.youtube.com/watch?v=short",
+        "https://youtu.be/",
+        "https://youtu.be/dQw4w9WgXcQ/extra",
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ extra",
+    ],
+)
+def test_validate_youtube_url_rejects_bad_links(bad_url: str) -> None:
+    with pytest.raises(IngestError) as exc_info:
+        validate_youtube_url(bad_url, allow_youtube_links=True)
+    assert exc_info.value.code == "invalid_youtube_url"
+
+
+def test_validate_youtube_url_disabled_blocks_even_valid_link() -> None:
+    with pytest.raises(IngestError) as exc_info:
+        validate_youtube_url(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            allow_youtube_links=False,
+        )
+    assert exc_info.value.code == "youtube_links_disabled"
