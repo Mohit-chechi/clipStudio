@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import json
 import re
 import secrets
+import shutil
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.config import VIDEOS_DIR
 
 VIDEO_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+
+MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
+MAX_DURATION_SECONDS = 2 * 60 * 60  # 2 hours
+
+_ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
 
 
 class IngestError(RuntimeError):
@@ -16,6 +26,19 @@ class IngestError(RuntimeError):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+@dataclass(frozen=True)
+class MediaInfo:
+    duration: float
+    width: int
+    height: int
+    size_bytes: int
+    has_video: bool
+    has_audio: bool
+    video_codec: str | None
+    audio_codec: str | None
+    source_path: Path
 
 
 def generate_video_id() -> str:
@@ -49,3 +72,128 @@ def create_video_dir(
     target = get_video_dir(safe_id, base_dir=base_dir)
     target.mkdir(parents=True, exist_ok=False)
     return safe_id, target
+
+
+def _safe_source_extension(path: Path) -> str:
+    suffix = path.suffix.lower()
+    return suffix if suffix in _ALLOWED_EXTENSIONS else ""
+
+
+def _parse_float(raw: Any) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def probe_media(path: Path) -> MediaInfo:
+    """Inspect a media file with `ffprobe` and return its key metadata."""
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-show_format",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+    except FileNotFoundError as exc:
+        raise IngestError(
+            "ffprobe_missing",
+            "Video inspection tool (ffprobe) is not installed.",
+        ) from exc
+
+    if result.returncode != 0:
+        raise IngestError("invalid_video", "This file is not a valid video.")
+
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise IngestError("invalid_video", "This file is not a valid video.") from exc
+
+    streams: list[dict[str, Any]] = data.get("streams") or []
+    fmt: dict[str, Any] = data.get("format") or {}
+
+    video_stream = next(
+        (s for s in streams if s.get("codec_type") == "video"),
+        None,
+    )
+    audio_stream = next(
+        (s for s in streams if s.get("codec_type") == "audio"),
+        None,
+    )
+
+    duration = _parse_float(fmt.get("duration"))
+    if duration == 0.0 and video_stream is not None:
+        duration = _parse_float(video_stream.get("duration"))
+
+    width = int(video_stream.get("width") or 0) if video_stream else 0
+    height = int(video_stream.get("height") or 0) if video_stream else 0
+    size_bytes = path.stat().st_size if path.exists() else 0
+
+    return MediaInfo(
+        duration=duration,
+        width=width,
+        height=height,
+        size_bytes=size_bytes,
+        has_video=video_stream is not None,
+        has_audio=audio_stream is not None,
+        video_codec=video_stream.get("codec_name") if video_stream else None,
+        audio_codec=audio_stream.get("codec_name") if audio_stream else None,
+        source_path=path,
+    )
+
+
+def validate_media_info(info: MediaInfo) -> None:
+    """Check stream presence, file size, and duration limits."""
+    if info.size_bytes <= 0:
+        raise IngestError("invalid_video", "This file is not a valid video.")
+    if info.size_bytes > MAX_FILE_BYTES:
+        raise IngestError("file_too_large", "This file is larger than 4 GB.")
+    if not info.has_video:
+        raise IngestError("no_video", "This file has no video track.")
+    if not info.has_audio:
+        raise IngestError("no_audio", "This file has no sound.")
+    if info.duration <= 0:
+        raise IngestError("invalid_video", "This file is not a valid video.")
+    if info.duration > MAX_DURATION_SECONDS:
+        raise IngestError("video_too_long", "The video is longer than 2 hours.")
+
+
+def ingest_local_file(
+    source: Path,
+    base_dir: Path = VIDEOS_DIR,
+) -> tuple[str, Path, MediaInfo]:
+    """Copy a local file into a new random video folder and validate it with ffprobe."""
+    if not source.exists() or not source.is_file():
+        raise IngestError("file_not_found", "This file could not be found.")
+
+    size_bytes = source.stat().st_size
+    if size_bytes <= 0:
+        raise IngestError("invalid_video", "This file is not a valid video.")
+    if size_bytes > MAX_FILE_BYTES:
+        raise IngestError("file_too_large", "This file is larger than 4 GB.")
+
+    video_id, video_dir = create_video_dir(base_dir=base_dir)
+    dest = video_dir / f"source{_safe_source_extension(source)}"
+
+    try:
+        shutil.copyfile(source, dest)
+        info = probe_media(dest)
+        validate_media_info(info)
+    except Exception:
+        shutil.rmtree(video_dir, ignore_errors=True)
+        raise
+
+    return video_id, video_dir, info
