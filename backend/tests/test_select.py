@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.pipeline.select import chunk_sentences
-from app.pipeline.transcribe import Sentence
+from app.pipeline.select import chunk_sentences, sentences_to_time_range
+from app.pipeline.transcribe import Sentence, Word
 
 
 def _make_sentences(count: int, step_seconds: float = 30.0) -> list[Sentence]:
@@ -74,3 +74,42 @@ def test_chunk_sentences_handles_single_huge_sentence_without_looping() -> None:
     assert len(chunks) == 2
     assert [s.id for s in chunks[0]] == [0]
     assert [s.id for s in chunks[1]] == [1]
+
+
+def test_sentences_to_time_range_pads_and_avoids_neighbours() -> None:
+    words = [
+        Word(i=0, start=0.05, end=1.0, text="Prev.", probability=1.0),
+        Word(i=1, start=2.0, end=2.5, text="Hook", probability=1.0),
+        Word(i=2, start=2.6, end=35.0, text="end.", probability=1.0),
+        Word(i=3, start=36.0, end=37.0, text="Next.", probability=1.0),
+    ]
+    sents = [
+        Sentence(id=0, start=0.05, end=1.0, text="Prev.", start_word_i=0, end_word_i=0),
+        Sentence(id=1, start=2.0, end=35.0, text="Hook end.", start_word_i=1, end_word_i=2),
+        Sentence(id=2, start=36.0, end=37.0, text="Next.", start_word_i=3, end_word_i=3),
+    ]
+
+    # Plenty of room -> full -0.15s / +0.30s padding
+    assert sentences_to_time_range(1, 1, sents, words) == (1.85, 35.3)
+
+    # Video boundaries clamp to 0.0 and video_duration
+    assert sentences_to_time_range(0, 0, sents, words) == (0.0, 1.3)
+    assert sentences_to_time_range(2, 2, sents, words, video_duration=37.1) == (35.85, 37.1)
+
+    # Tight neighbours clamp so neighbouring words are never cut into
+    tight_words = [
+        Word(i=0, start=1.0, end=1.95, text="Prev.", probability=1.0),
+        Word(i=1, start=2.0, end=10.0, text="Clip.", probability=1.0),
+        Word(i=2, start=10.1, end=11.0, text="Next.", probability=1.0),
+    ]
+    tight_sents = [
+        Sentence(id=0, start=1.0, end=1.95, text="Prev.", start_word_i=0, end_word_i=0),
+        Sentence(id=1, start=2.0, end=10.0, text="Clip.", start_word_i=1, end_word_i=1),
+        Sentence(id=2, start=10.1, end=11.0, text="Next.", start_word_i=2, end_word_i=2),
+    ]
+    assert sentences_to_time_range(1, 1, tight_sents, tight_words) == (1.95, 10.1)
+
+    with pytest.raises(ValueError):
+        sentences_to_time_range(2, 1, sents, words)
+    with pytest.raises(ValueError):
+        sentences_to_time_range(0, 99, sents, words)
