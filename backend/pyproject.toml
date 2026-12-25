@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
     "argon2-cffi>=25.1.0",
+    "cryptography==51.0.1",
     "fastapi>=0.168.4",
     "faster-whisper>=1.2.1",
     "google-genai>=3.12.0",

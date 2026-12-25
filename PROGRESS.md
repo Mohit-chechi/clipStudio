@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — **COMPLETE** (Step 7.12: video/media delivery with HTTP byte-range `206` seeking done)
-- **Next step:** Backend-first next milestones — Milestone 12 backend check/polish, Milestone 13 YouTube backend (`oauth` + resumable upload + scheduler), Milestone 14 ops/security/backup/cleanup/SPA serving (before rebuilding the frontend!)
+- **Current step:** Milestone 13 backend — Step 13.2 (YouTube OAuth connect/callback/account/disconnect + Fernet token encryption) done
+- **Next step:** Milestone 13 backend — Steps 13.3–13.7 (YouTube resumable scheduled upload, no-double-post guard, update/cancel, result check, `invalid_grant` reconnect flag)
 
 ## Done
 
@@ -88,7 +88,9 @@
   - **7.10c Videos API:** Added `backend/app/api/videos.py` (`POST /api/videos`, `GET /api/videos`, `GET /api/videos/{id}`, `DELETE /api/videos/{id}`, `POST /api/videos/{id}/retry`, `GET /api/videos/{id}/clips`, `GET /api/videos/{id}/transcript`, `POST /api/videos/{id}/export` ZIP with safe filenames and temp cleanup), mounted in `main.py`, + test in `tests/test_api_videos.py` (`9a3d62c`).
   - **7.10d Clips & Posts APIs:** Added `backend/app/api/clips.py` (`PATCH /api/clips/{id}`, `POST /api/clips/{id}/render`, `GET /api/clips/{id}/frames`, `GET /api/clips/{id}/frames/{frame_name}`, `POST /api/clips/{id}/thumbnail`), `backend/app/api/posts.py` (`POST/GET/PATCH/DELETE /api/posts` with 15-min-ahead check), and `render_clip_job()` + `_apply_caption_edits()` in `worker.py` (never mutates `transcript.json`, bumps `clip.version`, keeps previous MP4 on failure), mounted in `main.py` + test in `tests/test_api_clips_posts.py` (`7fba7e0`).
   - **7.11 Ownership:** Added `backend/tests/test_ownership.py` auditing every registered `/api/` route for mandatory auth (`401` when signed out, except `/api/health`, `/api/login`, `/api/logout`) and proving cross-user isolation (`404 not_found`) on all 17 upload/video/clip/post endpoints plus sneaky cross-video ZIP export blocking (`9aa96f4`).
-  - **7.12 Video delivery:** Added streaming `serve_range_file()` (`200`, `206 Partial Content` bounded/open/suffix ranges, `416` invalid ranges, `Accept-Ranges: bytes`, `Cache-Control: private, no-cache`) in `api/deps.py`, plus `GET /api/videos/{id}/preview`, `GET /api/clips/{id}/file`, `GET /api/clips/{id}/srt`, and `GET /api/clips/{id}/thumbnail` (all ownership-checked with `?download=1` safe filenames, no static `/data/` exposure) + tests in `tests/test_media_delivery.py`.
+  - **7.12 Video delivery:** Added streaming `serve_range_file()` (`200`, `206 Partial Content` bounded/open/suffix ranges, `416` invalid ranges, `Accept-Ranges: bytes`, `Cache-Control: private, no-cache`) in `api/deps.py`, plus `GET /api/videos/{id}/preview`, `GET /api/clips/{id}/file`, `GET /api/clips/{id}/srt`, and `GET /api/clips/{id}/thumbnail` (all ownership-checked with `?download=1` safe filenames, no static `/data/` exposure) + tests in `tests/test_media_delivery.py` (`757c861`).
+- **Milestone 13 backend: YouTube publishing** *(building backend-first before frontend redesign)*
+  - **13.2 Connect & encrypted tokens:** Declared `cryptography==51.0.1` in `pyproject.toml`. Added `backend/app/providers/youtube.py` (`Fernet` `encrypt_token`/`decrypt_token`, `YOUTUBE_SCOPES` `youtube.upload` + `youtube.force-ssl`, offline `build_auth_url`, single-use user-bound `OAuthStateStore`, `YouTubeOAuthClient`) and `backend/app/api/youtube.py` (`GET /api/youtube/connect`, `/callback`, `/account`, `DELETE /api/youtube/account`), mounted in `main.py` + tests in `tests/test_api_youtube.py`. Live Google OAuth test remains pending `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_KEY`).
 
 ## Known problems / open notes
 

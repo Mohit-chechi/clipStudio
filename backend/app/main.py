@@ -11,6 +11,7 @@ from app.api.clips import router as clips_router
 from app.api.posts import router as posts_router
 from app.api.uploads import router as uploads_router
 from app.api.videos import router as videos_router
+from app.api.youtube import router as youtube_router
 from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
 from app.db import init_db
 
@@ -27,6 +28,7 @@ app.include_router(uploads_router)
 app.include_router(videos_router)
 app.include_router(clips_router)
 app.include_router(posts_router)
+app.include_router(youtube_router)
 
 
 def error_response(
