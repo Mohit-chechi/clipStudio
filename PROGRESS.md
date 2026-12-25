@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 5 — Step 5.5 (Scene cuts with PySceneDetect) done
-- **Next step:** Milestone 5 — Step 5.6 (Detect faces every 6th frame with YuNet; main face >= 2x others)
+- **Current step:** Milestone 5 — Step 5.6 (YuNet face detection every 6th frame) done
+- **Next step:** Milestone 5 — Step 5.7 (Choose crop vs blurred per shot: main face in >= 70% of checks)
 
 ## Done
 
@@ -56,7 +56,8 @@
   - **5.2 Blurred background (Part A):** Added exact `BLURRED_VERTICAL_FILTER` and `render_blurred_vertical()` (1080×1920, centered full frame over blurred copy, `fps=30`, `yuv420p`, AAC audio) + real FFmpeg test + live clip rendered for `Me at the zoo` (`784316a`).
   - **5.3 Encode (Part A complete):** Added `detect_video_encoder()` (actually probes `h264_nvenc`, falls back to `libx264`), cached `get_video_encoder()`, `video_encode_args()`, and `audio_encode_args()`; wired into `cut_clip()` and `render_blurred_vertical()` + tests. Confirmed real machine selects `libx264` (`d1ee309`).
   - **5.4 Face model (Part B):** Installed `opencv-python-headless` (`5.1.0.95`, locked in `uv.lock`). Downloaded `face_detection_yunet_2023mar.onnx` (232,589 bytes / 227.1 KB, git-ignored) into `backend/assets/`. Added `backend/app/pipeline/crop.py` (`validate_yunet_model`, `load_yunet_detector`) and `backend/tests/test_crop.py` verifying real OpenCV `FaceDetectorYN` load (`b3ec6aa`).
-  - **5.5 Shots:** Installed `scenedetect` (`0.7.4`, locked in `uv.lock`). Added `Shot` and `detect_shots()` (`ContentDetector`, `start_in_scene=True`, single-shot fallback) in `backend/app/pipeline/crop.py` and real hard-cut + single-shot tests in `backend/tests/test_crop.py`.
+  - **5.5 Shots:** Installed `scenedetect` (`0.7.4`, locked in `uv.lock`). Added `Shot` and `detect_shots()` (`ContentDetector`, `start_in_scene=True`, single-shot fallback) in `backend/app/pipeline/crop.py` and real hard-cut + single-shot tests in `backend/tests/test_crop.py` (`b3fd8e4`, `956e5e8`).
+  - **5.6 Find faces:** Added `FaceBox`, `FaceSample`, `pick_main_face()` (2× area rule), and `detect_faces_in_video()` (every 6th frame, `cap.grab()` skip, confidence >= 0.7, rescales coords when downscaled to <=640px wide) + unit tests + live run on `Me at the zoo`.
 
 ## Known problems / open notes
 

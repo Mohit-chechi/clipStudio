@@ -8,8 +8,11 @@ import pytest
 from app.pipeline.crop import (
     YUNET_MODEL_PATH,
     CropError,
+    FaceBox,
+    detect_faces_in_video,
     detect_shots,
     load_yunet_detector,
+    pick_main_face,
     validate_yunet_model,
 )
 
@@ -106,3 +109,51 @@ def test_detect_shots_finds_hard_cut_and_single_shot(tmp_path: Path) -> None:
     one_shot = detect_shots(single)
     assert len(one_shot) == 1
     assert one_shot[0].start_frame == 0
+
+
+def test_pick_main_face_requires_2x_area_over_second() -> None:
+    assert pick_main_face([]) is None
+
+    solo = FaceBox(x=10, y=10, w=100, h=100, score=0.95)
+    assert pick_main_face([solo]) == solo
+
+    # 100x100 (10000) vs 70x70 (4900): 10000 >= 2 * 4900 (9800) -> main face!
+    small = FaceBox(x=200, y=10, w=70, h=70, score=0.9)
+    assert pick_main_face([small, solo]) == solo
+
+    # Two similar-sized faces -> no main face (blurred full-frame later)
+    peer = FaceBox(x=200, y=10, w=80, h=80, score=0.92)  # area 6400 -> 10000 < 12800
+    assert pick_main_face([solo, peer]) is None
+
+
+def test_detect_faces_in_video_samples_every_6th_frame(tmp_path: Path) -> None:
+    vid = tmp_path / "blank.mp4"
+    res = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x180:d=1:r=30",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(vid),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        shell=False,
+    )
+    assert res.returncode == 0, res.stderr
+
+    samples, w, h = detect_faces_in_video(vid)
+    assert (w, h) == (320, 180)
+    # 30 frames sampled every 6th -> frames 0, 6, 12, 18, 24 (5 samples)
+    assert [s.frame_idx for s in samples] == [0, 6, 12, 18, 24]
+    assert all(s.main_face is None for s in samples)

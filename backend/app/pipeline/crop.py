@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,10 @@ YUNET_MODEL_PATH = (
     PROJECT_ROOT / "backend" / "assets" / "face_detection_yunet_2023mar.onnx"
 )
 _MIN_MODEL_BYTES = 10_000
+SAMPLE_EVERY_N_FRAMES = 6
+FACE_SCORE_THRESHOLD = 0.7
+MAIN_FACE_AREA_RATIO = 2.0
+_MAX_DETECT_WIDTH = 640
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,30 @@ class Shot:
     end_frame: int
     start_time: float
     end_time: float
+
+
+@dataclass(frozen=True)
+class FaceBox:
+    x: float
+    y: float
+    w: float
+    h: float
+    score: float
+
+    @property
+    def area(self) -> float:
+        return self.w * self.h
+
+    @property
+    def center_x(self) -> float:
+        return self.x + self.w / 2.0
+
+
+@dataclass(frozen=True)
+class FaceSample:
+    frame_idx: int
+    faces: tuple[FaceBox, ...]
+    main_face: FaceBox | None
 
 
 class CropError(RuntimeError):
@@ -106,3 +135,109 @@ def detect_shots(
     if total <= 0:
         raise CropError("video_unreadable", "Could not read video frames.")
     return [Shot(start_frame=0, end_frame=total, start_time=0.0, end_time=round(total / fps, 3))]
+
+
+def pick_main_face(
+    faces: Sequence[FaceBox],
+    *,
+    area_ratio: float = MAIN_FACE_AREA_RATIO,
+) -> FaceBox | None:
+    """Return the main face if it is alone or at least `area_ratio` (2x) larger than any other."""
+    if not faces:
+        return None
+    if len(faces) == 1:
+        return faces[0]
+    ranked = sorted(faces, key=lambda f: f.area, reverse=True)
+    if ranked[0].area >= area_ratio * ranked[1].area:
+        return ranked[0]
+    return None
+
+
+def detect_faces_in_video(
+    video_path: Path,
+    *,
+    sample_every: int = SAMPLE_EVERY_N_FRAMES,
+    score_threshold: float = FACE_SCORE_THRESHOLD,
+    start_frame: int = 0,
+    end_frame: int | None = None,
+    model_path: Path = YUNET_MODEL_PATH,
+) -> tuple[list[FaceSample], int, int]:
+    """Check every `sample_every`th frame with YuNet and return `(samples, width, height)`."""
+    if sample_every < 1:
+        raise ValueError("sample_every must be >= 1")
+    if not video_path.exists() or not video_path.is_file():
+        raise CropError("video_missing", "Video file was not found.")
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise CropError("video_unreadable", "Could not open video file.")
+
+    try:
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if width <= 0 or height <= 0:
+            raise CropError("video_unreadable", "Could not read video dimensions.")
+
+        if width > _MAX_DETECT_WIDTH:
+            scale = _MAX_DETECT_WIDTH / width
+            det_w = _MAX_DETECT_WIDTH
+            det_h = max(1, round(height * scale))
+        else:
+            scale = 1.0
+            det_w, det_h = width, height
+
+        detector = load_yunet_detector(
+            (det_w, det_h),
+            score_threshold=score_threshold,
+            model_path=model_path,
+        )
+        detector.setInputSize((det_w, det_h))
+
+        limit = total if end_frame is None else min(end_frame, total)
+        if start_frame > 0:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+
+        samples: list[FaceSample] = []
+        frame_idx = start_frame
+        while frame_idx < limit:
+            if (frame_idx - start_frame) % sample_every != 0:
+                if not cap.grab():
+                    break
+                frame_idx += 1
+                continue
+
+            ok, frame = cap.read()
+            if not ok:
+                break
+
+            detect_frame = (
+                cv2.resize(frame, (det_w, det_h)) if scale != 1.0 else frame
+            )
+            _, detections = detector.detect(detect_frame)
+            boxes: list[FaceBox] = []
+            if detections is not None:
+                inv = 1.0 / scale
+                for row in detections:
+                    x, y, w, h = (
+                        float(row[0]) * inv,
+                        float(row[1]) * inv,
+                        float(row[2]) * inv,
+                        float(row[3]) * inv,
+                    )
+                    score = float(row[-1])
+                    if score >= score_threshold and w > 0 and h > 0:
+                        boxes.append(FaceBox(x=x, y=y, w=w, h=h, score=score))
+
+            samples.append(
+                FaceSample(
+                    frame_idx=frame_idx,
+                    faces=tuple(boxes),
+                    main_face=pick_main_face(boxes),
+                )
+            )
+            frame_idx += 1
+    finally:
+        cap.release()
+
+    return samples, width, height
