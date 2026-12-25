@@ -282,3 +282,108 @@ def test_process_video_job_runs_all_five_stages_with_progress(tmp_path: Path) ->
         assert not (videos_dir / video_id / "clips" / clips[0].id / "raw.mp4").exists()
     finally:
         engine.dispose()
+
+
+def test_retry_cleans_stale_temp_files_and_skips_finished_stages(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.db"
+    videos_dir = tmp_path / "videos"
+    engine = create_db_engine(db_path)
+    try:
+        init_db(engine)
+        with DBSession(engine) as db:
+            user = User(username="retry_user", password_hash="hashed")
+            db.add(user)
+            db.flush()
+            video = Video(
+                user_id=user.id,
+                source_type="upload",
+                title="Retry Test",
+                duration=40.0,
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            clip = Clip(
+                video_id=video.id,
+                start=0.0,
+                end=35.0,
+                headline="Already picked",
+                reason="Cached.",
+                hook=80,
+                engagement=80,
+                score=80.0,
+            )
+            db.add(clip)
+            db.flush()
+            job = Job(video_id=video.id, type="process_video", status="queued")
+            db.add(job)
+            db.commit()
+            video_id = video.id
+            clip_id = clip.id
+            job_id = job.id
+
+        vdir = videos_dir / video_id
+        clip_dir = vdir / "clips" / clip_id
+        clip_dir.mkdir(parents=True)
+        (vdir / "work.mp4").write_bytes(b"work")
+        (vdir / "preview.mp4").write_bytes(b"prev")
+        (vdir / "transcript.json").write_text(
+            '{"words": [{"i": 0, "start": 0.1, "end": 0.4, "text": "Hi", "probability": 0.9}]}',
+            encoding="utf-8",
+        )
+        # Leftover partial temp file from an earlier crash must be removed.
+        stale_tmp = clip_dir / "clip.tmp.mp4"
+        stale_tmp.write_bytes(b"partial")
+
+        called: list[str] = []
+
+        def _fail(name: str):
+            def _inner(*_args, **_kwargs):
+                called.append(name)
+                raise AssertionError(f"{name} should have been skipped on retry")
+            return _inner
+
+        def _fake_render(_w, _s, _e, out: Path, **_kw) -> Path:
+            called.append("render")
+            out.write_bytes(b"raw")
+            return out
+
+        def _fake_frames(_raw: Path, fdir: Path, keep: int = 3):
+            called.append("frames")
+            fdir.mkdir(parents=True, exist_ok=True)
+            cands = []
+            for idx in range(1, keep + 1):
+                p = fdir / f"frame_{idx}.jpg"
+                p.write_bytes(b"jpg")
+                cands.append(SimpleNamespace(path=p))
+            return cands
+
+        def _fake_thumb(_f: Path, out: Path, **_kw) -> Path:
+            called.append("thumb")
+            out.write_bytes(b"thumb")
+            return out
+
+        deps = WorkerDeps(
+            videos_dir=videos_dir,
+            download_youtube=_fail("download_youtube"),
+            make_working_copy=_fail("make_working_copy"),
+            make_preview_copy=_fail("make_preview_copy"),
+            transcribe_video=_fail("transcribe_video"),
+            select_clips=_fail("select_clips"),
+            render_tracked_vertical=_fake_render,
+            write_ass_captions=lambda _w, _s, _e, out, **_kw: out.write_text("ass", encoding="utf-8") and out,
+            burn_in_captions=lambda _i, _a, out: out.write_bytes(b"mp4") and out,
+            write_srt_captions=lambda _w, _s, _e, out: out.write_text("srt", encoding="utf-8") and out,
+            select_best_frames=_fake_frames,
+            render_thumbnail=_fake_thumb,
+        )
+
+        assert run_once(engine, deps=deps) is True
+        assert called == ["render", "frames", "thumb"]
+        assert not stale_tmp.exists()
+
+        with DBSession(engine) as db:
+            done_job = db.get(Job, job_id)
+            assert done_job is not None and done_job.status == "done" and done_job.progress == 100
+    finally:
+        engine.dispose()

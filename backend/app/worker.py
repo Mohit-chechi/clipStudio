@@ -34,9 +34,15 @@ from app.pipeline.ingest import (
     validate_media_info,
 )
 from app.pipeline.render import RenderError, burn_in_captions, render_tracked_vertical
-from app.pipeline.select import save_clips, select_clips
+from app.pipeline.select import load_clips, save_clips, select_clips
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
-from app.pipeline.transcribe import TranscribeError, transcribe_video
+from app.pipeline.transcribe import (
+    TranscribeError,
+    TranscriptResult,
+    build_sentences,
+    load_transcript,
+    transcribe_video,
+)
 from app.providers.llm_base import LENGTH_CHOICES, LLMProviderError, get_clip_provider
 
 PIPELINE_STAGES = ("get", "transcribe", "choose", "render", "thumbnails")
@@ -93,9 +99,12 @@ class WorkerDeps:
     make_working_copy: Callable[..., Any] = make_working_copy
     make_preview_copy: Callable[..., Any] = make_preview_copy
     transcribe_video: Callable[..., Any] = transcribe_video
+    load_transcript: Callable[[Path], Any] = load_transcript
+    build_sentences: Callable[[Any], Any] = build_sentences
     get_clip_provider: Callable[[], Any] = get_clip_provider
     select_clips: Callable[..., Any] = select_clips
     save_clips: Callable[..., Any] = save_clips
+    load_clips: Callable[[Path], Any] = load_clips
     render_tracked_vertical: Callable[..., Any] = render_tracked_vertical
     write_ass_captions: Callable[..., Any] = write_ass_captions
     burn_in_captions: Callable[..., Any] = burn_in_captions
@@ -244,13 +253,26 @@ def _rel_video_path(path: Path, videos_dir: Path) -> str:
     return path.resolve().relative_to(videos_dir.resolve()).as_posix()
 
 
+def _nonempty_file(path: Path) -> bool:
+    return path.exists() and path.is_file() and path.stat().st_size > 0
+
+
+def _cleanup_stale_temp_files(video_dir: Path) -> None:
+    """Remove leftover `*.tmp.*` files created by an interrupted earlier run."""
+    if not video_dir.exists():
+        return
+    for candidate in video_dir.rglob("*.tmp.*"):
+        if candidate.is_file():
+            candidate.unlink(missing_ok=True)
+
+
 def process_video_job(
     engine: Engine,
     job: Job,
     *,
     deps: WorkerDeps | None = None,
 ) -> None:
-    """Run all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`)."""
+    """Run all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`), skipping done ones."""
     d = deps or WorkerDeps()
     reporter = _StageReporter(engine, job.id, job.video_id, d.stage_hook)
 
@@ -261,48 +283,66 @@ def process_video_job(
         source_type = video.source_type
         source_url = video.source_url
         title = video.title
+        duration = float(video.duration) if video.duration is not None else 0.0
         clip_count = video.clip_count
         length_choice = video.length_choice
         default_style: CaptionStyle = video.style  # type: ignore[assignment]
 
     video_dir = d.videos_dir / job.video_id
     video_dir.mkdir(parents=True, exist_ok=True)
+    _cleanup_stale_temp_files(video_dir)
     work_path = video_dir / "work.mp4"
+    preview_path = video_dir / "preview.mp4"
+    transcript_path = video_dir / "transcript.json"
+    clips_json_path = video_dir / "clips.json"
 
-    # Stage 1: get (0 -> 100)
+    # Stage 1: get (0 -> 100); skip finished artifacts on retry.
     reporter.report("get", 0, video_status="working")
-    if source_type == "youtube":
-        if not source_url:
-            raise IngestError("missing_url", "No YouTube link was saved for this project.")
-        dl_root = video_dir / "_dl"
-        dl_root.mkdir(parents=True, exist_ok=True)
-        try:
-            _dl_id, dl_source, yt_info, media_info = d.download_youtube(
-                source_url,
-                base_dir=dl_root,
-                on_progress=lambda pct: reporter.report("get", pct * 0.7),
-            )
-            source_path = video_dir / f"source{dl_source.suffix or '.mp4'}"
-            shutil.move(str(dl_source), str(source_path))
-            if yt_info and getattr(yt_info, "title", ""):
-                title = str(yt_info.title)
-        finally:
-            shutil.rmtree(dl_root, ignore_errors=True)
-        work_info = d.make_working_copy(source_path, video_dir)
-        reporter.report("get", 85)
-        d.make_preview_copy(work_path, video_dir)
-        duration = float(getattr(work_info, "duration", None) or getattr(media_info, "duration", 0.0))
+    if _nonempty_file(work_path) and _nonempty_file(preview_path):
+        if duration <= 0.0:
+            duration = float(getattr(d.probe_media(work_path), "duration", 0.0))
     else:
-        source_path = _find_source_file(video_dir)
-        if source_path is None:
-            raise IngestError("source_missing", "Uploaded video file was not found.")
-        media_info = d.probe_media(source_path)
-        d.validate_media_info(media_info)
-        reporter.report("get", 25)
-        work_info = d.make_working_copy(source_path, video_dir)
-        reporter.report("get", 65)
-        d.make_preview_copy(work_path, video_dir)
-        duration = float(getattr(work_info, "duration", None) or getattr(media_info, "duration", 0.0))
+        existing_source = _find_source_file(video_dir)
+        media_info: Any = None
+        if not _nonempty_file(work_path):
+            if existing_source is None:
+                if source_type == "youtube":
+                    if not source_url:
+                        raise IngestError(
+                            "missing_url",
+                            "No YouTube link was saved for this project.",
+                        )
+                    dl_root = video_dir / "_dl"
+                    dl_root.mkdir(parents=True, exist_ok=True)
+                    try:
+                        _dl_id, dl_source, yt_info, media_info = d.download_youtube(
+                            source_url,
+                            base_dir=dl_root,
+                            on_progress=lambda pct: reporter.report("get", pct * 0.7),
+                        )
+                        existing_source = video_dir / f"source{dl_source.suffix or '.mp4'}"
+                        shutil.move(str(dl_source), str(existing_source))
+                        if yt_info and getattr(yt_info, "title", ""):
+                            title = str(yt_info.title)
+                    finally:
+                        shutil.rmtree(dl_root, ignore_errors=True)
+                else:
+                    raise IngestError("source_missing", "Uploaded video file was not found.")
+            else:
+                media_info = d.probe_media(existing_source)
+                d.validate_media_info(media_info)
+                reporter.report("get", 25)
+            work_info = d.make_working_copy(existing_source, video_dir)
+            duration = float(
+                getattr(work_info, "duration", None)
+                or getattr(media_info, "duration", 0.0)
+            )
+        elif duration <= 0.0:
+            duration = float(getattr(d.probe_media(work_path), "duration", 0.0))
+
+        reporter.report("get", 75)
+        if not _nonempty_file(preview_path):
+            d.make_preview_copy(work_path, video_dir)
 
     with DBSession(engine) as db:
         video = db.get(Video, job.video_id)
@@ -313,36 +353,68 @@ def process_video_job(
             db.commit()
     reporter.report("get", 100)
 
-    # Stage 2: transcribe (0 -> 100)
+    # Stage 2: transcribe (0 -> 100); reuse valid transcript.json on retry.
     reporter.report("transcribe", 0)
-    transcript = d.transcribe_video(
-        video_dir,
-        on_progress=lambda pct: reporter.report("transcribe", pct),
-    )
+    transcript: TranscriptResult | None = None
+    if _nonempty_file(transcript_path):
+        try:
+            loaded_words = d.load_transcript(transcript_path)
+            if loaded_words:
+                transcript = TranscriptResult(
+                    transcript_path=transcript_path,
+                    words=loaded_words,
+                    sentences=d.build_sentences(loaded_words),
+                    duration=duration,
+                    elapsed_seconds=0.0,
+                )
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            transcript = None
+
+    if transcript is None:
+        transcript = d.transcribe_video(
+            video_dir,
+            on_progress=lambda pct: reporter.report("transcribe", pct),
+        )
     reporter.report("transcribe", 100)
 
-    # Stage 3: choose (0 -> 100)
+    # Stage 3: choose (0 -> 100); reuse existing DB Clip rows or clips.json on retry.
     reporter.report("choose", 0)
-    provider = d.get_clip_provider()
-    if provider.name in ("gemini", "ollama"):
-        settings.require_for(provider.name)
-    length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
-    candidates = d.select_clips(
-        transcript.words,
-        transcript.sentences,
-        provider,
-        count=clip_count,
-        length=length_range,
-        video_duration=duration,
-    )
-    reporter.report("choose", 60)
-    d.save_clips(video_dir, candidates)
-
     with DBSession(engine) as db:
         existing_clips = list(
-            db.exec(select(Clip).where(Clip.video_id == job.video_id)).all()
+            db.exec(
+                select(Clip)
+                .where(Clip.video_id == job.video_id)
+                .order_by(Clip.score.desc())
+            ).all()
         )
-        if not existing_clips:
+
+    if existing_clips:
+        clip_rows = existing_clips
+    else:
+        candidates = None
+        if _nonempty_file(clips_json_path):
+            try:
+                candidates = d.load_clips(clips_json_path)
+            except (OSError, ValueError, KeyError, json.JSONDecodeError):
+                candidates = None
+
+        if candidates is None:
+            provider = d.get_clip_provider()
+            if provider.name in ("gemini", "ollama"):
+                settings.require_for(provider.name)
+            length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
+            candidates = d.select_clips(
+                transcript.words,
+                transcript.sentences,
+                provider,
+                count=clip_count,
+                length=length_range,
+                video_duration=duration,
+            )
+            reporter.report("choose", 60)
+            d.save_clips(video_dir, candidates)
+
+        with DBSession(engine) as db:
             clip_rows = [
                 Clip(
                     video_id=job.video_id,
@@ -365,13 +437,13 @@ def process_video_job(
             ]
             db.add_all(clip_rows)
             db.commit()
-        clip_rows = list(
-            db.exec(
-                select(Clip)
-                .where(Clip.video_id == job.video_id)
-                .order_by(Clip.score.desc())
-            ).all()
-        )
+            clip_rows = list(
+                db.exec(
+                    select(Clip)
+                    .where(Clip.video_id == job.video_id)
+                    .order_by(Clip.score.desc())
+                ).all()
+            )
     reporter.report("choose", 100)
 
     if not clip_rows:
@@ -382,7 +454,7 @@ def process_video_job(
 
     total_clips = len(clip_rows)
 
-    # Stage 4: render (0 -> 100)
+    # Stage 4: render (0 -> 100); skip clips whose MP4 + SRT already finished.
     reporter.report("render", 0)
     raw_paths: dict[str, Path] = {}
     for idx, clip in enumerate(clip_rows, start=1):
@@ -393,30 +465,34 @@ def process_video_job(
         final_mp4 = clip_dir / "clip.mp4"
         srt_path = clip_dir / "captions.srt"
 
-        crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
-        style: CaptionStyle = clip.style  # type: ignore[assignment]
-        position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
+        if not (_nonempty_file(final_mp4) and _nonempty_file(srt_path)):
+            crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
+            style: CaptionStyle = clip.style  # type: ignore[assignment]
+            position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
 
-        d.render_tracked_vertical(
-            work_path,
-            clip.start,
-            clip.end,
-            raw_path,
-            crop_mode=crop_mode,
-            crop_x=clip.crop_x,
-        )
-        d.write_ass_captions(
-            transcript.words,
-            clip.start,
-            clip.end,
-            ass_path,
-            style=style,
-            caption_position=position,
-            headline=clip.headline,
-        )
-        d.burn_in_captions(raw_path, ass_path, final_mp4)
-        d.write_srt_captions(transcript.words, clip.start, clip.end, srt_path)
-        raw_paths[clip.id] = raw_path
+            if not _nonempty_file(raw_path):
+                d.render_tracked_vertical(
+                    work_path,
+                    clip.start,
+                    clip.end,
+                    raw_path,
+                    crop_mode=crop_mode,
+                    crop_x=clip.crop_x,
+                )
+            d.write_ass_captions(
+                transcript.words,
+                clip.start,
+                clip.end,
+                ass_path,
+                style=style,
+                caption_position=position,
+                headline=clip.headline,
+            )
+            d.burn_in_captions(raw_path, ass_path, final_mp4)
+            d.write_srt_captions(transcript.words, clip.start, clip.end, srt_path)
+            raw_paths[clip.id] = raw_path
+        elif _nonempty_file(raw_path):
+            raw_paths[clip.id] = raw_path
 
         with DBSession(engine) as db:
             db_clip = db.get(Clip, clip.id)
@@ -428,23 +504,29 @@ def process_video_job(
 
         reporter.report("render", (idx / total_clips) * 100)
 
-    # Stage 5: thumbnails (0 -> 100)
+    # Stage 5: thumbnails (0 -> 100); skip clips whose thumbnail & frame already exist.
     reporter.report("thumbnails", 0)
     for idx, clip in enumerate(clip_rows, start=1):
         clip_dir = video_dir / "clips" / clip.id
-        raw_path = raw_paths.get(clip.id) or (clip_dir / "clip.mp4")
         thumb_path = clip_dir / "thumbnail.jpg"
-        frame_cands = d.select_best_frames(raw_path, clip_dir / "frames", keep=3)
-        headline_lines = wrap_headline(clip.headline)
-        line1 = headline_lines[0] if headline_lines else clip.headline
-        line2 = headline_lines[1] if len(headline_lines) > 1 else ""
-        d.render_thumbnail(
-            frame_cands[0].path,
-            thumb_path,
-            line1=line1,
-            line2=line2,
-            position="top",
-        )
+        first_frame = clip_dir / "frames" / "frame_1.jpg"
+        if _nonempty_file(thumb_path) and _nonempty_file(first_frame):
+            chosen_name = clip.thumb_choice or first_frame.name
+        else:
+            raw_path = raw_paths.get(clip.id) or (clip_dir / "clip.mp4")
+            frame_cands = d.select_best_frames(raw_path, clip_dir / "frames", keep=3)
+            headline_lines = wrap_headline(clip.headline)
+            line1 = headline_lines[0] if headline_lines else clip.headline
+            line2 = headline_lines[1] if len(headline_lines) > 1 else ""
+            d.render_thumbnail(
+                frame_cands[0].path,
+                thumb_path,
+                line1=line1,
+                line2=line2,
+                position="top",
+            )
+            chosen_name = frame_cands[0].path.name
+
         if clip.id in raw_paths:
             raw_paths[clip.id].unlink(missing_ok=True)
 
@@ -452,7 +534,7 @@ def process_video_job(
             db_clip = db.get(Clip, clip.id)
             if db_clip is not None:
                 db_clip.thumb_path = _rel_video_path(thumb_path, d.videos_dir)
-                db_clip.thumb_choice = frame_cands[0].path.name
+                db_clip.thumb_choice = chosen_name
                 db.add(db_clip)
                 db.commit()
 
