@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.10a (Auth API: `/api/login`, `/api/logout`, `/api/me`) done
-- **Next step:** Milestone 7 — Step 7.10b (Chunked Uploads API: `POST/GET/PUT/complete /api/uploads`)
+- **Current step:** Milestone 7 — Step 7.10b (Chunked Uploads API) done
+- **Next step:** Milestone 7 — Step 7.10c (Videos API: create/list/get/delete/retry/clips/transcript/export ZIP)
 
 ## Done
 
@@ -83,7 +83,8 @@
   - **7.7 Passwords:** Installed `argon2-cffi` (`25.1.0`, locked in `uv.lock`). Switched `hash_password()`/`verify_password()` in `auth.py` to Argon2id (`PasswordHasher`), handling mismatch and malformed hashes cleanly + assertion in `test_auth.py` (`d1175b5`).
   - **7.8 Sessions:** Added SHA-256-hashed session storage, `authenticate_user()`, `create_session()`, `get_user_by_session_token()`, `delete_session()`, `is_https_request()` (checks scheme + `X-Forwarded-Proto` for Tailscale), `set_session_cookie()` (`HttpOnly`, `SameSite=Lax`, `Secure` only on HTTPS), `clear_session_cookie()`, and `get_current_user()` in `auth.py` + test in `test_auth.py` (`f9399bb`).
   - **7.9 Protection:** Added `CSRF_HEADER_NAME` (`X-ClipStudio-Request`), `LoginRateLimiter` (5 failures -> 60s lockout, injectable clock), and `get_client_ip()` in `auth.py`. Added `error_response()`, top-level `HTTPException` error-envelope handler (`{"error":{"code","message"}}`), and `require_csrf_header` middleware blocking mutating `/api/` calls without `X-ClipStudio-Request` in `main.py` + tests in `test_auth.py` (`957db7c`).
-  - **7.10a Auth API:** Added `backend/app/api/auth.py` (`POST /api/login`, `POST /api/logout`, `GET /api/me`), switched `get_current_user()` to depend on `get_engine`, added FastAPI startup `init_db()` lifespan in `main.py`, and added full endpoint test in `backend/tests/test_api_auth.py`.
+  - **7.10a Auth API:** Added `backend/app/api/auth.py` (`POST /api/login`, `POST /api/logout`, `GET /api/me`), switched `get_current_user()` to depend on `get_engine`, added FastAPI startup `init_db()` lifespan in `main.py`, and added full endpoint test in `backend/tests/test_api_auth.py` (`7f6a6d0`).
+  - **7.10b Uploads API:** Added `backend/app/api/deps.py` (`get_videos_dir`, `get_uploads_dir`, `http_error`, `not_found`) and `backend/app/api/uploads.py` (`POST /api/uploads`, `GET /api/uploads/{id}`, `PUT /api/uploads/{id}/{chunk}`, `POST /api/uploads/{id}/complete` with 8 MB chunks, 4 GB limit, resume list, path-safe IDs, ownership 404, atomic join, media probe, `Video` + queued `Job` creation, temp cleanup) + full real-FFmpeg test in `tests/test_api_uploads.py`.
 
 ## Known problems / open notes
 
