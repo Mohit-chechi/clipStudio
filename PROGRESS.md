@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 1 — Step 1.5 (Frontend scaffolded with Vite) done
-- **Next step:** Milestone 1 — Step 1.6 (Styling: Tailwind via `@tailwindcss/vite` + shadcn/ui)
+- **Current step:** Milestone 1 — Step 1.6 (Tailwind v4 + shadcn/ui) done
+- **Next step:** Milestone 1 — Step 1.7 (Libraries: `lucide-react`, `motion`, `@tanstack/react-query`, `zustand`, `react-router`, and `@fontsource` fonts)
 
 ## Done
 
@@ -18,7 +18,8 @@
   - **1.2 Backend:** Initialized `backend/` with `uv init --bare --no-package --vcs none --python 3.11 --name clipstudio-backend`, pinned `.python-version` to `3.11`, installed `fastapi` (`0.168.4`), `uvicorn[standard]` (`0.58.0`), `sqlmodel` (`0.0.51`), `pydantic-settings` (`2.16.4`), and dev tools `pytest` (`9.2.0`), `ruff` (`0.17.8`), `httpx` (`0.29.0`). Locked in `backend/uv.lock` (`a5ac24f`).
   - **1.3 Settings:** Added `backend/app/__init__.py`, `backend/app/config.py` (reads `M:\clipstudio\.env` with `pydantic-settings`, validates keys per milestone via `require_for()` with plain-English `SettingsError`), `[tool.pytest.ini_options]` in `backend/pyproject.toml`, and 7 tests in `backend/tests/test_config.py` (`3a4bb5f`).
   - **1.4 Health check:** Added `backend/app/main.py` with `GET /api/health` returning `{"status": "ok"}` and `backend/tests/test_health.py` (`78378fd`).
-  - **1.5 Frontend:** Scaffolded `frontend/` with `npm create vite@latest frontend -- --template react-ts --no-immediate --no-interactive --overwrite`, re-created empty `src/` subfolders, ran `npm install` (locked `package-lock.json`), verified `npm run build` (`tsc -b && vite build`), and re-ran backend `pytest` (8 passed) + `ruff check`.
+  - **1.5 Frontend:** Scaffolded `frontend/` with `npm create vite@latest frontend -- --template react-ts --no-immediate --no-interactive --overwrite`, re-created empty `src/` subfolders, ran `npm install` (locked `package-lock.json`), verified `npm run build` (`tsc -b && vite build`), and re-ran backend `pytest` (8 passed) + `ruff check` (`36d1317`).
+  - **1.6 Styling:** Installed `tailwindcss` (`^4.3.5`) + `@tailwindcss/vite` (`^4.3.5`), configured Vite plugin and `@/*` alias in `vite.config.ts`, `tsconfig.json`, and `tsconfig.app.json`, and initialized `shadcn/ui` (`base-nova`, CSS variables, `pointer`). Verified `npm run build`, backend `pytest` (8 passed), and `ruff check`.
 
 ## Known problems / open notes
 
