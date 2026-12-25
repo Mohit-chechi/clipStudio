@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.1 (SQLite tables, WAL mode, 5s busy timeout, foreign keys) done
-- **Next step:** Milestone 7 — Step 7.2 (Worker process taking jobs atomically with `UPDATE ... RETURNING`)
+- **Current step:** Milestone 7 — Step 7.2 (Worker queue with atomic `UPDATE ... RETURNING`) done
+- **Next step:** Milestone 7 — Step 7.3 (Worker stages: `get`, `transcribe`, `choose`, `render`, `thumbnails` saving progress 0..100)
 
 ## Done
 
@@ -74,7 +74,8 @@
   - **6.8 Thumbnails:** Installed `pillow` (`13.0.0`, locked in `uv.lock`). Added `backend/app/pipeline/thumbnail.py` (`compute_sharpness`, `score_frame_candidate`, `select_best_frames` using Laplacian variance + YuNet face ratio keeping 3 distinct JPEGs, and `render_thumbnail` rendering `1080×1920` two-colour headlines with `Montserrat-ExtraBold.ttf`, safe margins, auto-fit font sizing, and dark readability scrim) + 3 tests in `backend/tests/test_thumbnail.py`. Generated and inspected real 3 candidate frames + final thumbnail from `Me at the zoo` (`db35bbf`).
   - **6.9 One command:** Added `python -m app.cli run <file or link>` (`--count`, `--length`, `--style`, `--position`) chaining ingest -> transcribe -> select/score -> face-tracked vertical render -> ASS + burn-in -> SRT -> 3 clean frames + Pillow thumbnail, cleaning up `raw.mp4`. Added 2 end-to-end tests in `tests/test_cli.py`. Live real-AI `run` still requires `.env` (`GEMINI_API_KEY` + `GEMINI_MODEL` or Ollama) and ≥5 real videos for the Milestone 6 Quality Gate (`4687cf0`).
 - **Milestone 7: Database, worker and accounts** *(user directed backend-first; frontend kept temporary for backend testing)*
-  - **7.1 Tables:** Added `backend/app/models.py` (all 8 spec tables: `users`, `sessions`, `uploads`, `videos`, `jobs`, `clips`, `youtube_accounts`, `posts` with `ON DELETE CASCADE` FKs) and `backend/app/db.py` (`data/app.db`, WAL mode, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `init_db()`, `get_db_session()`) + 2 tests in `backend/tests/test_db.py`.
+  - **7.1 Tables:** Added `backend/app/models.py` (all 8 spec tables: `users`, `sessions`, `uploads`, `videos`, `jobs`, `clips`, `youtube_accounts`, `posts` with `ON DELETE CASCADE` FKs) and `backend/app/db.py` (`data/app.db`, WAL mode, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `init_db()`, `get_db_session()`) + 2 tests in `backend/tests/test_db.py` (`b81acb9`).
+  - **7.2 Queue:** Added `backend/app/worker.py` (separate CLI process `python -m app.worker`, single atomic `UPDATE ... RETURNING` `CLAIM_NEXT_JOB_SQL`, `claim_next_job()`, `mark_job_done()`, `mark_job_failed()`, `run_once()`, `run_worker_loop()`) + 3 tests in `backend/tests/test_worker.py` including a 4-thread concurrent race test.
 
 ## Known problems / open notes
 
