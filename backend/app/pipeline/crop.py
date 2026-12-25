@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import cv2
 from scenedetect import ContentDetector, detect
@@ -17,6 +17,7 @@ _MIN_MODEL_BYTES = 10_000
 SAMPLE_EVERY_N_FRAMES = 6
 FACE_SCORE_THRESHOLD = 0.7
 MAIN_FACE_AREA_RATIO = 2.0
+MIN_FACE_RATIO_FOR_CROP = 0.70
 _MAX_DETECT_WIDTH = 640
 
 
@@ -50,6 +51,14 @@ class FaceSample:
     frame_idx: int
     faces: tuple[FaceBox, ...]
     main_face: FaceBox | None
+
+
+@dataclass(frozen=True)
+class ShotPlan:
+    shot: Shot
+    layout: Literal["crop", "blur"]
+    face_ratio: float
+    samples: tuple[FaceSample, ...]
 
 
 class CropError(RuntimeError):
@@ -241,3 +250,34 @@ def detect_faces_in_video(
         cap.release()
 
     return samples, width, height
+
+
+def choose_shot_layouts(
+    shots: Sequence[Shot],
+    samples: Sequence[FaceSample],
+    *,
+    min_face_ratio: float = MIN_FACE_RATIO_FOR_CROP,
+) -> list[ShotPlan]:
+    """Use face-follow `crop` when a main face appears in >=70% of checks; else `blur`."""
+    plans: list[ShotPlan] = []
+    for shot in shots:
+        shot_samples = tuple(
+            s for s in samples if shot.start_frame <= s.frame_idx < shot.end_frame
+        )
+        if not shot_samples:
+            plans.append(ShotPlan(shot=shot, layout="blur", face_ratio=0.0, samples=()))
+            continue
+        hits = sum(1 for s in shot_samples if s.main_face is not None)
+        ratio = hits / len(shot_samples)
+        layout: Literal["crop", "blur"] = (
+            "crop" if round(ratio, 6) >= min_face_ratio else "blur"
+        )
+        plans.append(
+            ShotPlan(
+                shot=shot,
+                layout=layout,
+                face_ratio=round(ratio, 4),
+                samples=shot_samples,
+            )
+        )
+    return plans

@@ -9,6 +9,9 @@ from app.pipeline.crop import (
     YUNET_MODEL_PATH,
     CropError,
     FaceBox,
+    FaceSample,
+    Shot,
+    choose_shot_layouts,
     detect_faces_in_video,
     detect_shots,
     load_yunet_detector,
@@ -157,3 +160,33 @@ def test_detect_faces_in_video_samples_every_6th_frame(tmp_path: Path) -> None:
     # 30 frames sampled every 6th -> frames 0, 6, 12, 18, 24 (5 samples)
     assert [s.frame_idx for s in samples] == [0, 6, 12, 18, 24]
     assert all(s.main_face is None for s in samples)
+
+
+def test_choose_shot_layouts_applies_70_percent_rule() -> None:
+    face = FaceBox(x=10, y=10, w=50, h=50, score=0.9)
+    shots = [
+        Shot(start_frame=0, end_frame=60, start_time=0.0, end_time=2.0),    # 7/10 -> crop
+        Shot(start_frame=60, end_frame=120, start_time=2.0, end_time=4.0),  # 6/10 -> blur
+        Shot(start_frame=120, end_frame=150, start_time=4.0, end_time=5.0), # 0 samples -> blur
+    ]
+    samples = [
+        FaceSample(
+            frame_idx=i * 6,
+            faces=(face,) if i < 7 else (),
+            main_face=face if i < 7 else None,
+        )
+        for i in range(10)
+    ] + [
+        FaceSample(
+            frame_idx=60 + i * 6,
+            faces=(face,) if i < 6 else (),
+            main_face=face if i < 6 else None,
+        )
+        for i in range(10)
+    ]
+
+    plans = choose_shot_layouts(shots, samples)
+    assert [p.layout for p in plans] == ["crop", "blur", "blur"]
+    assert plans[0].face_ratio == pytest.approx(0.7)
+    assert plans[1].face_ratio == pytest.approx(0.6)
+    assert plans[2].face_ratio == 0.0
