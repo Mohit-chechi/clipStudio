@@ -39,6 +39,7 @@ from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best
 from app.pipeline.transcribe import (
     TranscribeError,
     TranscriptResult,
+    Word,
     build_sentences,
     load_transcript,
     transcribe_video,
@@ -588,6 +589,94 @@ def process_video_job(
     mark_job_done(engine, job.id, stage="done", video_id=job.video_id, video_status="ready")
 
 
+def _apply_caption_edits(words: list[Word], raw_edits: str) -> list[Word]:
+    """Return a copy of `words` with editor text overrides (transcript.json untouched)."""
+    try:
+        edits = json.loads(raw_edits)
+    except (TypeError, json.JSONDecodeError):
+        return words
+    if not isinstance(edits, dict) or not edits:
+        return words
+    return [
+        Word(
+            i=w.i,
+            start=w.start,
+            end=w.end,
+            text=str(edits.get(str(w.i), w.text)),
+            probability=w.probability,
+        )
+        for w in words
+    ]
+
+
+def render_clip_job(
+    engine: Engine,
+    job: Job,
+    *,
+    deps: WorkerDeps | None = None,
+) -> None:
+    """Re-render one edited clip safely, keeping the previous MP4 if rendering fails."""
+    if not job.clip_id:
+        raise RenderError("missing_clip", "No clip ID was provided for re-rendering.")
+    d = deps or WorkerDeps()
+    reporter = _StageReporter(engine, job.id, job.video_id, d.stage_hook)
+
+    with DBSession(engine) as db:
+        clip = db.get(Clip, job.clip_id)
+        if clip is None or clip.video_id != job.video_id:
+            raise RenderError("clip_missing", "Clip was not found.")
+        start = clip.start
+        end = clip.end
+        headline = clip.headline
+        style: CaptionStyle = clip.style  # type: ignore[assignment]
+        position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
+        crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
+        crop_x = clip.crop_x
+        raw_edits = clip.caption_edits
+
+    video_dir = d.videos_dir / job.video_id
+    work_path = video_dir / "work.mp4"
+    transcript_path = video_dir / "transcript.json"
+    clip_dir = video_dir / "clips" / job.clip_id
+    clip_dir.mkdir(parents=True, exist_ok=True)
+
+    reporter.report("render", 0)
+    words = _apply_caption_edits(d.load_transcript(transcript_path), raw_edits)
+    raw_path = clip_dir / "raw_rerender.mp4"
+    ass_path = clip_dir / "captions.ass"
+    srt_path = clip_dir / "captions.srt"
+    final_mp4 = clip_dir / "clip.mp4"
+    try:
+        d.render_tracked_vertical(
+            work_path, start, end, raw_path, crop_mode=crop_mode, crop_x=crop_x
+        )
+        reporter.report("render", 50)
+        d.write_ass_captions(
+            words,
+            start,
+            end,
+            ass_path,
+            style=style,
+            caption_position=position,
+            headline=headline,
+        )
+        # burn_in_captions writes to clip.tmp.mp4 and replaces clip.mp4 only on success.
+        d.burn_in_captions(raw_path, ass_path, final_mp4)
+        d.write_srt_captions(words, start, end, srt_path)
+    finally:
+        raw_path.unlink(missing_ok=True)
+
+    with DBSession(engine) as db:
+        db_clip = db.get(Clip, job.clip_id)
+        if db_clip is not None:
+            db_clip.file_path = _rel_video_path(final_mp4, d.videos_dir)
+            db_clip.srt_path = _rel_video_path(srt_path, d.videos_dir)
+            db_clip.version += 1
+            db.add(db_clip)
+            db.commit()
+    reporter.report("render", 100)
+
+
 def default_job_handler(
     engine: Engine,
     job: Job,
@@ -596,6 +685,9 @@ def default_job_handler(
 ) -> None:
     if job.type == "process_video":
         process_video_job(engine, job, deps=deps)
+        return
+    if job.type == "render_clip":
+        render_clip_job(engine, job, deps=deps)
         return
     raise RuntimeError(f"Job type '{job.type}' is not supported yet.")
 

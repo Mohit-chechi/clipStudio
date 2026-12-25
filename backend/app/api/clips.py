@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import Engine
+from sqlmodel import Session as DBSession
+from sqlmodel import select
+
+from app.api.deps import get_videos_dir, http_error, not_found
+from app.api.videos import _serialize_clip, _serialize_job
+from app.auth import get_current_user
+from app.db import get_engine
+from app.models import Clip, Job, User, Video
+from app.pipeline.thumbnail import ThumbnailError, render_thumbnail
+
+router = APIRouter(prefix="/api/clips", tags=["clips"])
+
+_SAFE_FRAME_RE = re.compile(r"^frame_[0-9]+\.jpg$")
+
+
+class PatchClipRequest(BaseModel):
+    start: float | None = Field(default=None, ge=0.0)
+    end: float | None = Field(default=None, gt=0.0)
+    headline: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=5000)
+    hashtags: list[str] | None = Field(default=None, min_length=3, max_length=3)
+    style: Literal["bold_pop", "boxed", "clean"] | None = None
+    caption_position: Literal["lower", "middle"] | None = None
+    caption_edits: dict[str, str] | None = None
+    crop_mode: Literal["auto", "manual", "full"] | None = None
+    crop_x: float | None = Field(default=None, ge=0.0, le=1.0)
+    decision: Literal["pending", "approved", "rejected"] | None = None
+
+
+class RenderThumbnailRequest(BaseModel):
+    frame_name: str = "frame_1.jpg"
+    line1: str = Field(min_length=1, max_length=60)
+    line2: str = Field(default="", max_length=60)
+    line1_color: str = "#FFFFFF"
+    line2_color: str = "#FFD60A"
+    position: Literal["top", "middle", "bottom"] = "top"
+
+
+def get_owned_clip(engine: Engine, clip_id: str, user_id: str) -> tuple[Clip, Video]:
+    with DBSession(engine) as db:
+        row = db.exec(
+            select(Clip, Video)
+            .join(Video, Clip.video_id == Video.id)
+            .where(Clip.id == clip_id, Video.user_id == user_id)
+        ).first()
+    if row is None:
+        raise not_found("Clip was not found.")
+    return row[0], row[1]
+
+
+@router.patch("/{clip_id}")
+def patch_clip(
+    clip_id: str,
+    payload: PatchClipRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        row = db.exec(
+            select(Clip, Video)
+            .join(Video, Clip.video_id == Video.id)
+            .where(Clip.id == clip_id, Video.user_id == current_user.id)
+        ).first()
+        if row is None:
+            raise not_found("Clip was not found.")
+        clip, video = row[0], row[1]
+
+        new_start = clip.start if payload.start is None else payload.start
+        new_end = clip.end if payload.end is None else payload.end
+        if payload.start is not None or payload.end is not None:
+            if new_end <= new_start:
+                raise http_error(400, "invalid_range", "End time must be after start time.")
+            length = new_end - new_start
+            if length < 20.0 or length > 90.0:
+                raise http_error(
+                    400,
+                    "invalid_length",
+                    "Clips must be between 20 and 90 seconds long.",
+                )
+            if video.duration is not None and new_end > video.duration + 0.5:
+                raise http_error(
+                    400,
+                    "range_out_of_bounds",
+                    "End time cannot go past the end of the video.",
+                )
+            clip.start = round(new_start, 3)
+            clip.end = round(new_end, 3)
+
+        if payload.headline is not None:
+            clip.headline = payload.headline.strip()
+        if payload.description is not None:
+            clip.description = payload.description
+        if payload.hashtags is not None:
+            clip.hashtags = json.dumps([h.strip() for h in payload.hashtags], ensure_ascii=False)
+        if payload.style is not None:
+            clip.style = payload.style
+        if payload.caption_position is not None:
+            clip.caption_position = payload.caption_position
+        if payload.caption_edits is not None:
+            cleaned = {str(k): str(v) for k, v in payload.caption_edits.items()}
+            clip.caption_edits = json.dumps(cleaned, ensure_ascii=False)
+        if payload.crop_mode is not None:
+            clip.crop_mode = payload.crop_mode
+        if payload.crop_x is not None:
+            clip.crop_x = round(payload.crop_x, 4)
+        if payload.decision is not None:
+            clip.decision = payload.decision
+
+        db.add(clip)
+        db.commit()
+        db.refresh(clip)
+        return {"clip": _serialize_clip(clip)}
+
+
+@router.post("/{clip_id}/render", status_code=202)
+def queue_clip_render(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    with DBSession(engine) as db:
+        job = Job(
+            video_id=video.id,
+            clip_id=clip.id,
+            type="render_clip",
+            stage="render",
+            status="queued",
+            progress=0,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return {"job": _serialize_job(job)}
+
+
+@router.get("/{clip_id}/frames")
+def list_clip_frames(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    frames_dir = (videos_dir.resolve() / video.id / "clips" / clip.id / "frames").resolve()
+    if not frames_dir.is_relative_to(videos_dir.resolve()) or not frames_dir.exists():
+        return {"frames": []}
+    names = sorted(
+        p.name for p in frames_dir.iterdir() if p.is_file() and _SAFE_FRAME_RE.match(p.name)
+    )
+    return {
+        "frames": [
+            {"name": name, "url": f"/api/clips/{clip.id}/frames/{name}"}
+            for name in names
+        ]
+    }
+
+
+@router.get("/{clip_id}/frames/{frame_name}")
+def get_clip_frame(
+    clip_id: str,
+    frame_name: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> FileResponse:
+    if not _SAFE_FRAME_RE.match(frame_name):
+        raise not_found("Frame was not found.")
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    root = videos_dir.resolve()
+    frame_path = (root / video.id / "clips" / clip.id / "frames" / frame_name).resolve()
+    if not frame_path.is_relative_to(root) or not frame_path.exists():
+        raise not_found("Frame was not found.")
+    return FileResponse(frame_path, media_type="image/jpeg")
+
+
+@router.post("/{clip_id}/thumbnail")
+def generate_clip_thumbnail(
+    clip_id: str,
+    payload: RenderThumbnailRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    if not _SAFE_FRAME_RE.match(payload.frame_name):
+        raise http_error(400, "invalid_frame", "Selected thumbnail frame is invalid.")
+
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    root = videos_dir.resolve()
+    clip_dir = (root / video.id / "clips" / clip.id).resolve()
+    frame_path = (clip_dir / "frames" / payload.frame_name).resolve()
+    if not frame_path.is_relative_to(root) or not frame_path.exists():
+        raise not_found("Thumbnail frame was not found.")
+
+    thumb_path = clip_dir / "thumbnail.jpg"
+    try:
+        render_thumbnail(
+            frame_path,
+            thumb_path,
+            line1=payload.line1,
+            line2=payload.line2,
+            line1_color=payload.line1_color,
+            line2_color=payload.line2_color,
+            position=payload.position,
+        )
+    except ThumbnailError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+
+    thumb_text = {
+        "line1": payload.line1.strip(),
+        "line2": payload.line2.strip(),
+        "line1_color": payload.line1_color.upper(),
+        "line2_color": payload.line2_color.upper(),
+        "position": payload.position,
+    }
+    rel_thumb = thumb_path.resolve().relative_to(root).as_posix()
+    with DBSession(engine) as db:
+        db_clip = db.get(Clip, clip.id)
+        if db_clip is None:
+            raise not_found("Clip was not found.")
+        db_clip.thumb_choice = payload.frame_name
+        db_clip.thumb_text = json.dumps(thumb_text, ensure_ascii=False)
+        db_clip.thumb_path = rel_thumb
+        db_clip.version += 1
+        db.add(db_clip)
+        db.commit()
+        db.refresh(db_clip)
+        return {"clip": _serialize_clip(db_clip)}

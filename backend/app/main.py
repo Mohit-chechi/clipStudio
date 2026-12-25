@@ -7,6 +7,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from app.api.auth import router as auth_router
+from app.api.clips import router as clips_router
+from app.api.posts import router as posts_router
 from app.api.uploads import router as uploads_router
 from app.api.videos import router as videos_router
 from app.auth import CSRF_HEADER_NAME, MUTATING_METHODS
@@ -23,6 +25,8 @@ app = FastAPI(title="ClipStudio API", lifespan=_lifespan)
 app.include_router(auth_router)
 app.include_router(uploads_router)
 app.include_router(videos_router)
+app.include_router(clips_router)
+app.include_router(posts_router)
 
 
 def error_response(
