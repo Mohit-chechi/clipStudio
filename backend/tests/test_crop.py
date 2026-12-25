@@ -11,11 +11,14 @@ from app.pipeline.crop import (
     FaceBox,
     FaceSample,
     Shot,
+    ShotPlan,
     choose_shot_layouts,
+    compute_vertical_crop_size,
     detect_faces_in_video,
     detect_shots,
     load_yunet_detector,
     pick_main_face,
+    smooth_crop_path,
     validate_yunet_model,
 )
 
@@ -190,3 +193,46 @@ def test_choose_shot_layouts_applies_70_percent_rule() -> None:
     assert plans[0].face_ratio == pytest.approx(0.7)
     assert plans[1].face_ratio == pytest.approx(0.6)
     assert plans[2].face_ratio == 0.0
+
+
+def test_smooth_crop_path_deadband_speed_cap_and_cut_jump() -> None:
+    crop_w, crop_h = compute_vertical_crop_size(1920, 1080)
+    assert (crop_w, crop_h) == (608, 1080)
+
+    def _face_at(cx: float) -> FaceBox:
+        return FaceBox(x=cx - 50, y=200, w=100, h=100, score=0.95)
+
+    # Shot 0: small jitter (<5% of 608 = 30.4px) is ignored, then big move is speed-capped
+    s0 = Shot(start_frame=0, end_frame=40, start_time=0.0, end_time=1.333)
+    samples0 = (
+        FaceSample(0, (_face_at(600),), _face_at(600)),
+        FaceSample(6, (_face_at(620),), _face_at(620)),   # +20px (<30.4px deadband) -> ignored
+        FaceSample(12, (_face_at(1400),), _face_at(1400)), # +800px -> speed capped at 15%/s
+    )
+    # Shot 1: scene cut on far left -> MUST jump immediately at frame 40
+    s1 = Shot(start_frame=40, end_frame=45, start_time=1.333, end_time=1.5)
+    samples1 = (FaceSample(40, (_face_at(200),), _face_at(200)),)
+
+    path = smooth_crop_path(
+        [
+            ShotPlan(shot=s0, layout="crop", face_ratio=1.0, samples=samples0),
+            ShotPlan(shot=s1, layout="crop", face_ratio=1.0, samples=samples1),
+        ],
+        frame_w=1920,
+        frame_h=1080,
+        fps=30.0,
+    )
+
+    assert len(path) == 45
+    # Initial position centered around x=600 -> left edge ~296
+    assert path[0].x == 296
+    # Small move (<5% crop width) produces zero drift
+    assert path[6].x == 296
+
+    # During large pan (frames 12..39), every step is <= 15% of 608 / 30 = 3.04 px/frame
+    max_allowed_per_frame = 0.15 * crop_w / 30.0
+    for i in range(1, 40):
+        assert abs(path[i].x - path[i - 1].x) <= max_allowed_per_frame + 1.0
+
+    # Scene cut at frame 40 jumps straight to left edge (clamped at 0)
+    assert path[40].x == 0

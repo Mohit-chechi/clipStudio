@@ -18,6 +18,9 @@ SAMPLE_EVERY_N_FRAMES = 6
 FACE_SCORE_THRESHOLD = 0.7
 MAIN_FACE_AREA_RATIO = 2.0
 MIN_FACE_RATIO_FOR_CROP = 0.70
+DEADBAND_RATIO = 0.05
+SMOOTH_ALPHA = 0.20
+MAX_SPEED_PER_SEC = 0.15
 _MAX_DETECT_WIDTH = 640
 
 
@@ -59,6 +62,16 @@ class ShotPlan:
     layout: Literal["crop", "blur"]
     face_ratio: float
     samples: tuple[FaceSample, ...]
+
+
+@dataclass(frozen=True)
+class FrameCrop:
+    frame_idx: int
+    layout: Literal["crop", "blur"]
+    x: int
+    y: int
+    w: int
+    h: int
 
 
 class CropError(RuntimeError):
@@ -281,3 +294,111 @@ def choose_shot_layouts(
             )
         )
     return plans
+
+
+def compute_vertical_crop_size(frame_w: int, frame_h: int) -> tuple[int, int]:
+    """Return even `(crop_w, crop_h)` with 9:16 aspect ratio fitting inside the frame."""
+    target_aspect = 9.0 / 16.0
+    if frame_w / frame_h > target_aspect:
+        crop_h = frame_h
+        crop_w = min(frame_w, round(frame_h * target_aspect))
+    else:
+        crop_w = frame_w
+        crop_h = min(frame_h, round(frame_w / target_aspect))
+    crop_w = max(2, crop_w - (crop_w % 2))
+    crop_h = max(2, crop_h - (crop_h % 2))
+    return crop_w, crop_h
+
+
+def _interpolate_target_x(
+    frame_idx: int,
+    keyframes: Sequence[tuple[int, float]],
+    default_x: float,
+) -> float:
+    if not keyframes:
+        return default_x
+    if frame_idx <= keyframes[0][0]:
+        return keyframes[0][1]
+    if frame_idx >= keyframes[-1][0]:
+        return keyframes[-1][1]
+    for idx in range(len(keyframes) - 1):
+        f0, x0 = keyframes[idx]
+        f1, x1 = keyframes[idx + 1]
+        if f0 <= frame_idx <= f1:
+            if f1 == f0:
+                return x1
+            ratio = (frame_idx - f0) / (f1 - f0)
+            return x0 + (x1 - x0) * ratio
+    return keyframes[-1][1]
+
+
+def smooth_crop_path(
+    plans: Sequence[ShotPlan],
+    frame_w: int,
+    frame_h: int,
+    *,
+    fps: float = 30.0,
+    deadband_ratio: float = DEADBAND_RATIO,
+    alpha: float = SMOOTH_ALPHA,
+    max_speed_per_sec: float = MAX_SPEED_PER_SEC,
+) -> list[FrameCrop]:
+    """Generate per-frame crop boxes: 5% deadband, 20% lerp, 15%/s cap, jump only at cuts."""
+    if fps <= 0:
+        raise ValueError("fps must be positive")
+    crop_w, crop_h = compute_vertical_crop_size(frame_w, frame_h)
+    max_x = float(max(0, frame_w - crop_w))
+    y_top = max(0, (frame_h - crop_h) // 2)
+    default_x = max_x / 2.0
+
+    deadband = deadband_ratio * crop_w
+    max_step = (max_speed_per_sec * crop_w) / fps
+
+    results: list[FrameCrop] = []
+    for plan in plans:
+        shot = plan.shot
+        if plan.layout == "blur":
+            for frame_idx in range(shot.start_frame, shot.end_frame):
+                results.append(
+                    FrameCrop(
+                        frame_idx=frame_idx,
+                        layout="blur",
+                        x=0,
+                        y=0,
+                        w=frame_w,
+                        h=frame_h,
+                    )
+                )
+            continue
+
+        keyframes: list[tuple[int, float]] = []
+        for s in plan.samples:
+            if s.main_face is not None:
+                raw_x = s.main_face.center_x - crop_w / 2.0
+                clamped_x = max(0.0, min(max_x, raw_x))
+                keyframes.append((s.frame_idx, clamped_x))
+
+        current_x: float | None = None
+        for frame_idx in range(shot.start_frame, shot.end_frame):
+            target_x = _interpolate_target_x(frame_idx, keyframes, default_x)
+            if current_x is None:
+                # Scene cut: jump immediately to the new shot's speaker position.
+                current_x = target_x
+            else:
+                delta = target_x - current_x
+                if abs(delta) >= deadband:
+                    step = delta * alpha
+                    step = max(-max_step, min(max_step, step))
+                    current_x = max(0.0, min(max_x, current_x + step))
+
+            results.append(
+                FrameCrop(
+                    frame_idx=frame_idx,
+                    layout="crop",
+                    x=round(current_x),
+                    y=y_top,
+                    w=crop_w,
+                    h=crop_h,
+                )
+            )
+
+    return results
