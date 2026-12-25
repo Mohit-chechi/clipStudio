@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 7 — Step 7.2 (Worker queue with atomic `UPDATE ... RETURNING`) done
-- **Next step:** Milestone 7 — Step 7.3 (Worker stages: `get`, `transcribe`, `choose`, `render`, `thumbnails` saving progress 0..100)
+- **Current step:** Milestone 7 — Step 7.3 (Worker stages `get`, `transcribe`, `choose`, `render`, `thumbnails` saving progress 0–100) done
+- **Next step:** Milestone 7 — Step 7.4 (Safe atomic files & retry skips already-finished stages)
 
 ## Done
 
@@ -75,7 +75,8 @@
   - **6.9 One command:** Added `python -m app.cli run <file or link>` (`--count`, `--length`, `--style`, `--position`) chaining ingest -> transcribe -> select/score -> face-tracked vertical render -> ASS + burn-in -> SRT -> 3 clean frames + Pillow thumbnail, cleaning up `raw.mp4`. Added 2 end-to-end tests in `tests/test_cli.py`. Live real-AI `run` still requires `.env` (`GEMINI_API_KEY` + `GEMINI_MODEL` or Ollama) and ≥5 real videos for the Milestone 6 Quality Gate (`4687cf0`).
 - **Milestone 7: Database, worker and accounts** *(user directed backend-first; frontend kept temporary for backend testing)*
   - **7.1 Tables:** Added `backend/app/models.py` (all 8 spec tables: `users`, `sessions`, `uploads`, `videos`, `jobs`, `clips`, `youtube_accounts`, `posts` with `ON DELETE CASCADE` FKs) and `backend/app/db.py` (`data/app.db`, WAL mode, `busy_timeout=5000`, `foreign_keys=ON`, `synchronous=NORMAL`, `init_db()`, `get_db_session()`) + 2 tests in `backend/tests/test_db.py` (`b81acb9`).
-  - **7.2 Queue:** Added `backend/app/worker.py` (separate CLI process `python -m app.worker`, single atomic `UPDATE ... RETURNING` `CLAIM_NEXT_JOB_SQL`, `claim_next_job()`, `mark_job_done()`, `mark_job_failed()`, `run_once()`, `run_worker_loop()`) + 3 tests in `backend/tests/test_worker.py` including a 4-thread concurrent race test.
+  - **7.2 Queue:** Added `backend/app/worker.py` (separate CLI process `python -m app.worker`, single atomic `UPDATE ... RETURNING` `CLAIM_NEXT_JOB_SQL`, `claim_next_job()`, `mark_job_done()`, `mark_job_failed()`, `run_once()`, `run_worker_loop()`) + 3 tests in `backend/tests/test_worker.py` including a 4-thread concurrent race test (`5a17e36`).
+  - **7.3 Stages:** Wired `process_video_job()` and `WorkerDeps` in `backend/app/worker.py` executing all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`) with debounced 0–100 progress persisted in SQLite, portable relative clip paths, clean `raw.mp4` deletion, and `video.status` transitions (`working`/`ready`/`failed`) + stage-order/progress test in `tests/test_worker.py`.
 
 ## Known problems / open notes
 

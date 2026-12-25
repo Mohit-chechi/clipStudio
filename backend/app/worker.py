@@ -1,15 +1,45 @@
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Engine, text
 from sqlmodel import Session as DBSession
+from sqlmodel import select
 
+from app.config import VIDEOS_DIR, SettingsError, settings
 from app.db import get_engine, init_db
-from app.models import Job, utc_now_iso
+from app.models import Clip, Job, Video, utc_now_iso
+from app.pipeline.captions import (
+    CaptionPosition,
+    CaptionStyle,
+    wrap_headline,
+    write_ass_captions,
+    write_srt_captions,
+)
+from app.pipeline.crop import CropError, CropMode
+from app.pipeline.ingest import (
+    IngestError,
+    download_youtube_video,
+    make_preview_copy,
+    make_working_copy,
+    probe_media,
+    validate_media_info,
+)
+from app.pipeline.render import RenderError, burn_in_captions, render_tracked_vertical
+from app.pipeline.select import save_clips, select_clips
+from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
+from app.pipeline.transcribe import TranscribeError, transcribe_video
+from app.providers.llm_base import LENGTH_CHOICES, LLMProviderError, get_clip_provider
+
+PIPELINE_STAGES = ("get", "transcribe", "choose", "render", "thumbnails")
 
 CLAIM_NEXT_JOB_SQL = text(
     """
@@ -39,7 +69,40 @@ CLAIM_NEXT_JOB_SQL = text(
     """
 )
 
+USER_SAFE_ERRORS = (
+    IngestError,
+    TranscribeError,
+    LLMProviderError,
+    SettingsError,
+    RenderError,
+    CropError,
+    ThumbnailError,
+)
+
 JobHandler = Callable[[Engine, Job], None]
+
+
+@dataclass
+class WorkerDeps:
+    """Injectable pipeline functions (defaults use all real ClipStudio modules)."""
+
+    videos_dir: Path = VIDEOS_DIR
+    download_youtube: Callable[..., Any] = download_youtube_video
+    probe_media: Callable[..., Any] = probe_media
+    validate_media_info: Callable[..., Any] = validate_media_info
+    make_working_copy: Callable[..., Any] = make_working_copy
+    make_preview_copy: Callable[..., Any] = make_preview_copy
+    transcribe_video: Callable[..., Any] = transcribe_video
+    get_clip_provider: Callable[[], Any] = get_clip_provider
+    select_clips: Callable[..., Any] = select_clips
+    save_clips: Callable[..., Any] = save_clips
+    render_tracked_vertical: Callable[..., Any] = render_tracked_vertical
+    write_ass_captions: Callable[..., Any] = write_ass_captions
+    burn_in_captions: Callable[..., Any] = burn_in_captions
+    write_srt_captions: Callable[..., Any] = write_srt_captions
+    select_best_frames: Callable[..., Any] = select_best_frames
+    render_thumbnail: Callable[..., Any] = render_thumbnail
+    stage_hook: Callable[[str, int], None] | None = field(default=None)
 
 
 def claim_next_job(engine: Engine) -> Job | None:
@@ -63,50 +126,383 @@ def claim_next_job(engine: Engine) -> Job | None:
     )
 
 
-def mark_job_done(engine: Engine, job_id: str, *, stage: str = "done") -> None:
+def update_job_progress(
+    engine: Engine,
+    job_id: str,
+    stage: str,
+    progress: int,
+    *,
+    video_id: str | None = None,
+    video_status: str | None = None,
+) -> None:
+    """Persist stage name and clamped progress (0..100) in a short DB transaction."""
+    pct = max(0, min(100, progress))
+    now = utc_now_iso()
     with DBSession(engine) as db:
         job = db.get(Job, job_id)
-        if job is None:
-            return
-        job.status = "done"
-        job.stage = stage
-        job.progress = 100
-        job.error = None
-        job.updated_at = utc_now_iso()
-        db.add(job)
+        if job is not None:
+            job.stage = stage
+            job.progress = pct
+            job.updated_at = now
+            db.add(job)
+        if video_id is not None and video_status is not None:
+            video = db.get(Video, video_id)
+            if video is not None:
+                video.status = video_status
+                db.add(video)
         db.commit()
 
 
-def mark_job_failed(engine: Engine, job_id: str, message: str) -> None:
+def mark_job_done(
+    engine: Engine,
+    job_id: str,
+    *,
+    stage: str = "done",
+    video_id: str | None = None,
+    video_status: str | None = None,
+) -> None:
+    now = utc_now_iso()
     with DBSession(engine) as db:
         job = db.get(Job, job_id)
-        if job is None:
-            return
-        job.status = "failed"
-        job.error = message
-        job.updated_at = utc_now_iso()
-        db.add(job)
+        if job is not None:
+            job.status = "done"
+            job.stage = stage
+            job.progress = 100
+            job.error = None
+            job.updated_at = now
+            db.add(job)
+        if video_id is not None and video_status is not None:
+            video = db.get(Video, video_id)
+            if video is not None:
+                video.status = video_status
+                db.add(video)
         db.commit()
 
 
-def _unimplemented_handler(_engine: Engine, job: Job) -> None:
-    raise RuntimeError(
-        f"Job type '{job.type}' runner is not wired up yet (added in Step 7.3)."
+def mark_job_failed(
+    engine: Engine,
+    job_id: str,
+    message: str,
+    *,
+    video_id: str | None = None,
+) -> None:
+    now = utc_now_iso()
+    with DBSession(engine) as db:
+        job = db.get(Job, job_id)
+        if job is not None:
+            job.status = "failed"
+            job.error = message
+            job.updated_at = now
+            db.add(job)
+        if video_id is not None:
+            video = db.get(Video, video_id)
+            if video is not None:
+                video.status = "failed"
+                db.add(video)
+        db.commit()
+
+
+class _StageReporter:
+    """Debounces repeated progress writes so SQLite only receives actual changes."""
+
+    def __init__(self, engine: Engine, job_id: str, video_id: str, hook: Callable[[str, int], None] | None) -> None:
+        self._engine = engine
+        self._job_id = job_id
+        self._video_id = video_id
+        self._hook = hook
+        self._last_stage: str | None = None
+        self._last_pct: int = -1
+
+    def report(self, stage: str, progress: float, *, video_status: str | None = None) -> None:
+        pct = max(0, min(100, round(progress)))
+        if stage == self._last_stage and pct == self._last_pct and video_status is None:
+            return
+        self._last_stage = stage
+        self._last_pct = pct
+        update_job_progress(
+            self._engine,
+            self._job_id,
+            stage,
+            pct,
+            video_id=self._video_id,
+            video_status=video_status,
+        )
+        if self._hook is not None:
+            self._hook(stage, pct)
+
+
+def _find_source_file(video_dir: Path) -> Path | None:
+    if not video_dir.exists():
+        return None
+    for child in sorted(video_dir.iterdir()):
+        if child.is_file() and child.stem == "source":
+            return child
+    return None
+
+
+def _rel_video_path(path: Path, videos_dir: Path) -> str:
+    return path.resolve().relative_to(videos_dir.resolve()).as_posix()
+
+
+def process_video_job(
+    engine: Engine,
+    job: Job,
+    *,
+    deps: WorkerDeps | None = None,
+) -> None:
+    """Run all 5 stages (`get`, `transcribe`, `choose`, `render`, `thumbnails`)."""
+    d = deps or WorkerDeps()
+    reporter = _StageReporter(engine, job.id, job.video_id, d.stage_hook)
+
+    with DBSession(engine) as db:
+        video = db.get(Video, job.video_id)
+        if video is None:
+            raise IngestError("video_missing", "This project no longer exists.")
+        source_type = video.source_type
+        source_url = video.source_url
+        title = video.title
+        clip_count = video.clip_count
+        length_choice = video.length_choice
+        default_style: CaptionStyle = video.style  # type: ignore[assignment]
+
+    video_dir = d.videos_dir / job.video_id
+    video_dir.mkdir(parents=True, exist_ok=True)
+    work_path = video_dir / "work.mp4"
+
+    # Stage 1: get (0 -> 100)
+    reporter.report("get", 0, video_status="working")
+    if source_type == "youtube":
+        if not source_url:
+            raise IngestError("missing_url", "No YouTube link was saved for this project.")
+        dl_root = video_dir / "_dl"
+        dl_root.mkdir(parents=True, exist_ok=True)
+        try:
+            _dl_id, dl_source, yt_info, media_info = d.download_youtube(
+                source_url,
+                base_dir=dl_root,
+                on_progress=lambda pct: reporter.report("get", pct * 0.7),
+            )
+            source_path = video_dir / f"source{dl_source.suffix or '.mp4'}"
+            shutil.move(str(dl_source), str(source_path))
+            if yt_info and getattr(yt_info, "title", ""):
+                title = str(yt_info.title)
+        finally:
+            shutil.rmtree(dl_root, ignore_errors=True)
+        work_info = d.make_working_copy(source_path, video_dir)
+        reporter.report("get", 85)
+        d.make_preview_copy(work_path, video_dir)
+        duration = float(getattr(work_info, "duration", None) or getattr(media_info, "duration", 0.0))
+    else:
+        source_path = _find_source_file(video_dir)
+        if source_path is None:
+            raise IngestError("source_missing", "Uploaded video file was not found.")
+        media_info = d.probe_media(source_path)
+        d.validate_media_info(media_info)
+        reporter.report("get", 25)
+        work_info = d.make_working_copy(source_path, video_dir)
+        reporter.report("get", 65)
+        d.make_preview_copy(work_path, video_dir)
+        duration = float(getattr(work_info, "duration", None) or getattr(media_info, "duration", 0.0))
+
+    with DBSession(engine) as db:
+        video = db.get(Video, job.video_id)
+        if video is not None:
+            video.title = title
+            video.duration = duration
+            db.add(video)
+            db.commit()
+    reporter.report("get", 100)
+
+    # Stage 2: transcribe (0 -> 100)
+    reporter.report("transcribe", 0)
+    transcript = d.transcribe_video(
+        video_dir,
+        on_progress=lambda pct: reporter.report("transcribe", pct),
     )
+    reporter.report("transcribe", 100)
+
+    # Stage 3: choose (0 -> 100)
+    reporter.report("choose", 0)
+    provider = d.get_clip_provider()
+    if provider.name in ("gemini", "ollama"):
+        settings.require_for(provider.name)
+    length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
+    candidates = d.select_clips(
+        transcript.words,
+        transcript.sentences,
+        provider,
+        count=clip_count,
+        length=length_range,
+        video_duration=duration,
+    )
+    reporter.report("choose", 60)
+    d.save_clips(video_dir, candidates)
+
+    with DBSession(engine) as db:
+        existing_clips = list(
+            db.exec(select(Clip).where(Clip.video_id == job.video_id)).all()
+        )
+        if not existing_clips:
+            clip_rows = [
+                Clip(
+                    video_id=job.video_id,
+                    start=c.start,
+                    end=c.end,
+                    headline=c.headline,
+                    reason=c.reason,
+                    description=c.description,
+                    hashtags=json.dumps(c.hashtags, ensure_ascii=False),
+                    hook=round(c.hook),
+                    pacing=round(c.pacing, 2),
+                    engagement=round(c.engagement),
+                    score=round(c.score, 2),
+                    style=default_style,
+                    caption_position="lower",
+                    crop_mode="auto",
+                    crop_x=0.5,
+                )
+                for c in candidates
+            ]
+            db.add_all(clip_rows)
+            db.commit()
+        clip_rows = list(
+            db.exec(
+                select(Clip)
+                .where(Clip.video_id == job.video_id)
+                .order_by(Clip.score.desc())
+            ).all()
+        )
+    reporter.report("choose", 100)
+
+    if not clip_rows:
+        reporter.report("render", 100)
+        reporter.report("thumbnails", 100)
+        mark_job_done(engine, job.id, stage="done", video_id=job.video_id, video_status="ready")
+        return
+
+    total_clips = len(clip_rows)
+
+    # Stage 4: render (0 -> 100)
+    reporter.report("render", 0)
+    raw_paths: dict[str, Path] = {}
+    for idx, clip in enumerate(clip_rows, start=1):
+        clip_dir = video_dir / "clips" / clip.id
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        raw_path = clip_dir / "raw.mp4"
+        ass_path = clip_dir / "captions.ass"
+        final_mp4 = clip_dir / "clip.mp4"
+        srt_path = clip_dir / "captions.srt"
+
+        crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
+        style: CaptionStyle = clip.style  # type: ignore[assignment]
+        position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
+
+        d.render_tracked_vertical(
+            work_path,
+            clip.start,
+            clip.end,
+            raw_path,
+            crop_mode=crop_mode,
+            crop_x=clip.crop_x,
+        )
+        d.write_ass_captions(
+            transcript.words,
+            clip.start,
+            clip.end,
+            ass_path,
+            style=style,
+            caption_position=position,
+            headline=clip.headline,
+        )
+        d.burn_in_captions(raw_path, ass_path, final_mp4)
+        d.write_srt_captions(transcript.words, clip.start, clip.end, srt_path)
+        raw_paths[clip.id] = raw_path
+
+        with DBSession(engine) as db:
+            db_clip = db.get(Clip, clip.id)
+            if db_clip is not None:
+                db_clip.file_path = _rel_video_path(final_mp4, d.videos_dir)
+                db_clip.srt_path = _rel_video_path(srt_path, d.videos_dir)
+                db.add(db_clip)
+                db.commit()
+
+        reporter.report("render", (idx / total_clips) * 100)
+
+    # Stage 5: thumbnails (0 -> 100)
+    reporter.report("thumbnails", 0)
+    for idx, clip in enumerate(clip_rows, start=1):
+        clip_dir = video_dir / "clips" / clip.id
+        raw_path = raw_paths.get(clip.id) or (clip_dir / "clip.mp4")
+        thumb_path = clip_dir / "thumbnail.jpg"
+        frame_cands = d.select_best_frames(raw_path, clip_dir / "frames", keep=3)
+        headline_lines = wrap_headline(clip.headline)
+        line1 = headline_lines[0] if headline_lines else clip.headline
+        line2 = headline_lines[1] if len(headline_lines) > 1 else ""
+        d.render_thumbnail(
+            frame_cands[0].path,
+            thumb_path,
+            line1=line1,
+            line2=line2,
+            position="top",
+        )
+        if clip.id in raw_paths:
+            raw_paths[clip.id].unlink(missing_ok=True)
+
+        with DBSession(engine) as db:
+            db_clip = db.get(Clip, clip.id)
+            if db_clip is not None:
+                db_clip.thumb_path = _rel_video_path(thumb_path, d.videos_dir)
+                db_clip.thumb_choice = frame_cands[0].path.name
+                db.add(db_clip)
+                db.commit()
+
+        reporter.report("thumbnails", (idx / total_clips) * 100)
+
+    mark_job_done(engine, job.id, stage="done", video_id=job.video_id, video_status="ready")
 
 
-def run_once(engine: Engine, handler: JobHandler | None = None) -> bool:
+def default_job_handler(
+    engine: Engine,
+    job: Job,
+    *,
+    deps: WorkerDeps | None = None,
+) -> None:
+    if job.type == "process_video":
+        process_video_job(engine, job, deps=deps)
+        return
+    raise RuntimeError(f"Job type '{job.type}' is not supported yet.")
+
+
+def run_once(
+    engine: Engine,
+    handler: JobHandler | None = None,
+    *,
+    deps: WorkerDeps | None = None,
+) -> bool:
     """Claim and run at most one queued job. Returns True if a job was processed."""
     job = claim_next_job(engine)
     if job is None:
         return False
 
-    runner = handler or _unimplemented_handler
+    runner = handler or (lambda eng, item: default_job_handler(eng, item, deps=deps))
+    video_id_for_status = job.video_id if job.type == "process_video" else None
     try:
         runner(engine, job)
-        mark_job_done(engine, job.id)
+        mark_job_done(
+            engine,
+            job.id,
+            video_id=video_id_for_status,
+            video_status="ready" if video_id_for_status else None,
+        )
+    except USER_SAFE_ERRORS as exc:
+        mark_job_failed(engine, job.id, str(exc), video_id=video_id_for_status)
     except Exception as exc:  # noqa: BLE001 - isolate single-job failures in worker loop
-        mark_job_failed(engine, job.id, str(exc) or "The job failed unexpectedly.")
+        mark_job_failed(
+            engine,
+            job.id,
+            str(exc) or "The job failed unexpectedly.",
+            video_id=video_id_for_status,
+        )
     return True
 
 
@@ -114,6 +510,7 @@ def run_worker_loop(
     engine: Engine | None = None,
     *,
     handler: JobHandler | None = None,
+    deps: WorkerDeps | None = None,
     poll_interval: float = 1.0,
     stop_event: threading.Event | None = None,
     max_jobs: int | None = None,
@@ -123,7 +520,7 @@ def run_worker_loop(
     processed = 0
     try:
         while stop_event is None or not stop_event.is_set():
-            did_work = run_once(target, handler=handler)
+            did_work = run_once(target, handler=handler, deps=deps)
             if did_work:
                 processed += 1
                 if max_jobs is not None and processed >= max_jobs:

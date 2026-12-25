@@ -2,12 +2,24 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlmodel import Session as DBSession
+from sqlmodel import select
 
 from app.db import create_db_engine, init_db
-from app.models import Job, User, Video
-from app.worker import CLAIM_NEXT_JOB_SQL, claim_next_job, run_once, run_worker_loop
+from app.models import Clip, Job, User, Video
+from app.pipeline.select import ClipCandidate
+from app.pipeline.transcribe import Sentence, TranscriptResult, Word
+from app.providers.llm_base import FakeClipProvider
+from app.worker import (
+    CLAIM_NEXT_JOB_SQL,
+    PIPELINE_STAGES,
+    WorkerDeps,
+    claim_next_job,
+    run_once,
+    run_worker_loop,
+)
 
 
 def _seed_jobs(db_path: Path, count: int) -> list[str]:
@@ -127,5 +139,146 @@ def test_run_once_and_worker_loop_update_status(tmp_path: Path) -> None:
             j1 = db.get(Job, ids[1])
             assert j0 is not None and j0.status == "done" and j0.progress == 100
             assert j1 is not None and j1.status == "failed" and j1.error == "Boom!"
+    finally:
+        engine.dispose()
+
+
+def test_process_video_job_runs_all_five_stages_with_progress(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.db"
+    videos_dir = tmp_path / "videos"
+    engine = create_db_engine(db_path)
+    try:
+        init_db(engine)
+        with DBSession(engine) as db:
+            user = User(username="stage_user", password_hash="hashed")
+            db.add(user)
+            db.flush()
+            video = Video(
+                user_id=user.id,
+                source_type="upload",
+                title="Stage Test",
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            job = Job(video_id=video.id, type="process_video", status="queued")
+            db.add(job)
+            db.commit()
+            video_id = video.id
+            job_id = job.id
+
+        vdir = videos_dir / video_id
+        vdir.mkdir(parents=True)
+        (vdir / "source.mp4").write_bytes(b"src")
+
+        events: list[tuple[str, int]] = []
+        words = [Word(i=0, start=0.1, end=0.5, text="Hello", probability=0.95)]
+        sentences = [
+            Sentence(id=0, start=0.1, end=0.5, text="Hello", start_word_i=0, end_word_i=0)
+        ]
+
+        def _fake_make_work(_src: Path, out_dir: Path) -> SimpleNamespace:
+            (out_dir / "work.mp4").write_bytes(b"work")
+            return SimpleNamespace(duration=40.0)
+
+        def _fake_make_prev(_work: Path, out_dir: Path) -> SimpleNamespace:
+            (out_dir / "preview.mp4").write_bytes(b"prev")
+            return SimpleNamespace(duration=40.0)
+
+        def _fake_transcribe(out_dir: Path, on_progress=None) -> TranscriptResult:
+            if on_progress is not None:
+                on_progress(50.0)
+                on_progress(100.0)
+            tp = out_dir / "transcript.json"
+            tp.write_text('{"words": []}', encoding="utf-8")
+            return TranscriptResult(
+                transcript_path=tp,
+                words=words,
+                sentences=sentences,
+                duration=40.0,
+                elapsed_seconds=0.1,
+            )
+
+        def _fake_select(*_args, **_kwargs) -> list[ClipCandidate]:
+            return [
+                ClipCandidate(
+                    start=0.0,
+                    end=35.0,
+                    headline="Hook line one and two",
+                    reason="Strong start.",
+                    description="Short desc.",
+                    hashtags=["#a", "#b", "#c"],
+                    hook=88,
+                    engagement=82,
+                    start_sentence=0,
+                    end_sentence=0,
+                    score=85.5,
+                    pacing=84.0,
+                    wpm=165.0,
+                    wpm_score=100.0,
+                    pause_score=60.0,
+                )
+            ]
+
+        def _write_bytes(_a, _b, _c, out: Path, **_kw) -> Path:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"x")
+            return out
+
+        def _fake_frames(_raw: Path, fdir: Path, keep: int = 3):
+            fdir.mkdir(parents=True, exist_ok=True)
+            cands = []
+            for idx in range(1, keep + 1):
+                p = fdir / f"frame_{idx}.jpg"
+                p.write_bytes(b"jpg")
+                cands.append(SimpleNamespace(path=p))
+            return cands
+
+        def _fake_thumb(_frame: Path, out: Path, **_kw) -> Path:
+            out.write_bytes(b"thumb")
+            return out
+
+        deps = WorkerDeps(
+            videos_dir=videos_dir,
+            probe_media=lambda _p: SimpleNamespace(duration=40.0),
+            validate_media_info=lambda _i: None,
+            make_working_copy=_fake_make_work,
+            make_preview_copy=_fake_make_prev,
+            transcribe_video=_fake_transcribe,
+            get_clip_provider=lambda: FakeClipProvider(),
+            select_clips=_fake_select,
+            render_tracked_vertical=_write_bytes,
+            write_ass_captions=lambda _w, _s, _e, out, **_kw: out.write_text("ass", encoding="utf-8") and out,
+            burn_in_captions=lambda _i, _a, out: out.write_bytes(b"mp4") and out,
+            write_srt_captions=lambda _w, _s, _e, out: out.write_text("srt", encoding="utf-8") and out,
+            select_best_frames=_fake_frames,
+            render_thumbnail=_fake_thumb,
+            stage_hook=lambda stage, pct: events.append((stage, pct)),
+        )
+
+        assert run_once(engine, deps=deps) is True
+
+        seen_stages = [s for s, _ in events]
+        for stage in PIPELINE_STAGES:
+            assert stage in seen_stages
+            assert (stage, 0) in events
+            assert (stage, 100) in events
+
+        # Ensure stages ran in exact order.
+        first_indices = [seen_stages.index(s) for s in PIPELINE_STAGES]
+        assert first_indices == sorted(first_indices)
+
+        with DBSession(engine) as db:
+            done_job = db.get(Job, job_id)
+            done_video = db.get(Video, video_id)
+            clips = list(db.exec(select(Clip).where(Clip.video_id == video_id)).all())
+
+        assert done_job is not None and done_job.status == "done" and done_job.progress == 100
+        assert done_video is not None and done_video.status == "ready" and done_video.duration == 40.0
+        assert len(clips) == 1
+        assert clips[0].file_path is not None and clips[0].file_path.endswith("/clip.mp4")
+        assert clips[0].srt_path is not None and clips[0].srt_path.endswith("/captions.srt")
+        assert clips[0].thumb_path is not None and clips[0].thumb_path.endswith("/thumbnail.jpg")
+        assert not (videos_dir / video_id / "clips" / clips[0].id / "raw.mp4").exists()
     finally:
         engine.dispose()
