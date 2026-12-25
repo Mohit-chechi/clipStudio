@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from app.pipeline.transcribe import Word
 
@@ -12,9 +13,71 @@ CAPTION_PAUSE_SECONDS = 0.5
 PLAY_RES_X = 1080
 PLAY_RES_Y = 1920
 ASS_YELLOW = "&H000AD6FF&"  # #FFD60A in ASS BGR order
+ASS_CYAN = "&H00C8B832&"    # #32B8C8 in ASS BGR order
 ASS_WHITE = "&H00FFFFFF&"
 ASS_BLACK = "&H00000000&"
+ASS_DARK_BOX = "&H40101010&"
 _BREAK_PUNCT = (".", ",", "?", "!", ";", ":")
+
+CaptionStyle = Literal["bold_pop", "boxed", "clean"]
+
+
+@dataclass(frozen=True)
+class CaptionStyleSpec:
+    name: str
+    font_name: str
+    font_size: int
+    primary_color: str
+    highlight_color: str
+    outline_color: str
+    back_color: str
+    bold: int
+    border_style: int
+    outline: int
+    shadow: int
+
+
+CAPTION_STYLES: dict[CaptionStyle, CaptionStyleSpec] = {
+    "bold_pop": CaptionStyleSpec(
+        name="Bold Pop",
+        font_name="Montserrat ExtraBold",
+        font_size=76,
+        primary_color=ASS_WHITE,
+        highlight_color=ASS_YELLOW,
+        outline_color=ASS_BLACK,
+        back_color="&H80000000&",
+        bold=0,
+        border_style=1,
+        outline=7,
+        shadow=2,
+    ),
+    "boxed": CaptionStyleSpec(
+        name="Boxed",
+        font_name="Inter",
+        font_size=62,
+        primary_color=ASS_WHITE,
+        highlight_color=ASS_YELLOW,
+        outline_color=ASS_DARK_BOX,
+        back_color=ASS_DARK_BOX,
+        bold=-1,  # ASS true: picks Inter-Bold.ttf
+        border_style=3,
+        outline=16,
+        shadow=0,
+    ),
+    "clean": CaptionStyleSpec(
+        name="Clean",
+        font_name="Inter SemiBold",
+        font_size=54,
+        primary_color=ASS_WHITE,
+        highlight_color=ASS_CYAN,
+        outline_color=ASS_BLACK,
+        back_color="&H80000000&",
+        bold=0,
+        border_style=1,
+        outline=3,
+        shadow=1,
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -100,9 +163,15 @@ def build_ass_content(
     clip_start: float,
     clip_end: float,
     *,
-    highlight_color: str = ASS_YELLOW,
+    style: CaptionStyle = "bold_pop",
+    highlight_color: str | None = None,
 ) -> str:
     """Build 1080x1920 ASS content with one timed Dialogue line per spoken word."""
+    if style not in CAPTION_STYLES:
+        raise ValueError(f"Unknown caption style: {style}")
+    spec = CAPTION_STYLES[style]
+    active_color = highlight_color or spec.highlight_color
+
     clip_words = [
         w for w in words if w.end > clip_start and w.start < clip_end
     ]
@@ -124,8 +193,10 @@ def build_ass_content(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Default,Montserrat ExtraBold,72,{ASS_WHITE},{highlight_color},"
-            f"{ASS_BLACK},&H80000000&,0,0,0,0,100,100,0,0,1,6,0,2,90,90,420,1"
+            f"Style: Default,{spec.font_name},{spec.font_size},{spec.primary_color},"
+            f"{active_color},{spec.outline_color},{spec.back_color},"
+            f"{spec.bold},0,0,0,100,100,0,0,{spec.border_style},{spec.outline},"
+            f"{spec.shadow},2,90,90,420,1"
         ),
         "",
         "[Events]",
@@ -146,7 +217,7 @@ def build_ass_content(
                 rel_end = min(rel_end, max(rel_start + 0.01, clip_end - clip_start))
 
             parts = [
-                f"{{\\c{highlight_color}}}{tok}{{\\r}}" if pos == idx else tok
+                f"{{\\c{active_color}}}{tok}{{\\r}}" if pos == idx else tok
                 for pos, tok in enumerate(safe_tokens)
             ]
             lines.append(
@@ -162,11 +233,13 @@ def write_ass_captions(
     clip_start: float,
     clip_end: float,
     output_path: Path,
+    *,
+    style: CaptionStyle = "bold_pop",
 ) -> Path:
     """Atomically write ASS captions for `[clip_start, clip_end]` starting at zero."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
-    content = build_ass_content(words, clip_start, clip_end)
+    content = build_ass_content(words, clip_start, clip_end, style=style)
     try:
         tmp_path.write_text(content, encoding="utf-8-sig")
         tmp_path.replace(output_path)

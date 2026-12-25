@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from app.pipeline.captions import (
+    ASS_CYAN,
     ASS_YELLOW,
+    CAPTION_STYLES,
     CaptionGroup,
     build_ass_content,
     format_ass_time,
@@ -92,3 +96,25 @@ def test_build_and_write_ass_captions_relative_to_zero(tmp_path: Path) -> None:
     out = write_ass_captions(words, 30.0, 35.0, tmp_path / "captions.ass")
     assert out.exists()
     assert not (tmp_path / "captions.tmp.ass").exists()
+
+
+def test_three_caption_styles_bold_pop_boxed_clean() -> None:
+    words = [_w(0, 0.2, 0.6, "Hello")]
+
+    bold_pop = build_ass_content(words, 0.0, 1.0, style="bold_pop")
+    assert "Montserrat ExtraBold,76" in bold_pop
+    assert ",1,7,2,2,90,90,420,1" in bold_pop
+    assert ASS_YELLOW in bold_pop
+
+    boxed = build_ass_content(words, 0.0, 1.0, style="boxed")
+    assert "Inter,62" in boxed
+    assert ",3,16,0,2,90,90,420,1" in boxed  # BorderStyle=3 dark box
+
+    clean = build_ass_content(words, 0.0, 1.0, style="clean")
+    assert "Inter SemiBold,54" in clean
+    assert ",1,3,1,2,90,90,420,1" in clean  # thinner outline
+    assert ASS_CYAN in clean
+
+    assert set(CAPTION_STYLES.keys()) == {"bold_pop", "boxed", "clean"}
+    with pytest.raises(ValueError, match="Unknown caption style"):
+        build_ass_content(words, 0.0, 1.0, style="neon")  # type: ignore[arg-type]
