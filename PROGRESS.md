@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 3 — Step 3.1 (Extract `audio.wav`) done
-- **Next step:** Milestone 3 — Step 3.2 (`uv add faster-whisper`)
+- **Current step:** Milestone 3 — Step 3.2 (`faster-whisper` installed) done
+- **Next step:** Milestone 3 — Step 3.3 (10-second transcription test on CPU `int8` — no NVIDIA GPU)
 
 ## Done
 
@@ -33,7 +33,8 @@
   - **2.7 Light preview:** Extracted shared `_transcode_video()` helper and added `PREVIEW_VIDEO_FILTER` + `make_preview_copy()` (`preview.mp4`, <=720p landscape or portrait, `libx264` `veryfast` CRF 28, AAC 96k, `-movflags +faststart`). Added real FFmpeg test confirming `moov` precedes `mdat` and 720p scaling for both landscape and portrait (`ad8cde5`).
   - **2.8 Command:** Added `IngestResult`, `_looks_like_url()`, and `ingest()` in `backend/app/pipeline/ingest.py`, created `backend/app/cli.py` (`python -m app.cli ingest <file or link>`), and added 4 tests in `backend/tests/test_cli.py`. Verified live CLI runs on a short local file, upright portrait video, real YouTube video (`jNQXAC9IVRw`), and a wrong link (`ee0412a`).
 - **Milestone 3: Transcript**
-  - **3.1 Extract audio:** Added `backend/app/pipeline/transcribe.py` (`TranscribeError`, `extract_audio()` producing mono 16 kHz `pcm_s16le` `audio.wav` atomically with `shell=False`) and 2 real FFmpeg/ffprobe tests in `backend/tests/test_transcribe.py`. Extracted real `audio.wav` for `927546a61c48681f82bed37587fb1f62`.
+  - **3.1 Extract audio:** Added `backend/app/pipeline/transcribe.py` (`TranscribeError`, `extract_audio()` producing mono 16 kHz `pcm_s16le` `audio.wav` atomically with `shell=False`) and 2 real FFmpeg/ffprobe tests in `backend/tests/test_transcribe.py`. Extracted real `audio.wav` for `927546a61c48681f82bed37587fb1f62` (`93d6534`).
+  - **3.2 Install:** Installed `faster-whisper` (`1.2.1`, `ctranslate2 4.9.5`, `onnxruntime 1.32.0`, `av 18.1.1`) via `uv add faster-whisper`, locked in `backend/uv.lock`. Inspected `WhisperModel` signatures; all 75 tests (0 warnings) and `ruff check` passed.
 
 ## Known problems / open notes
 
