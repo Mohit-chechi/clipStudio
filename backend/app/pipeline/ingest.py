@@ -22,6 +22,12 @@ MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
 MAX_DURATION_SECONDS = 2 * 60 * 60  # 2 hours
 
 YOUTUBE_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]"
+WORK_VIDEO_FILTER = (
+    "scale='if(gt(iw,ih),min(iw,1920),min(iw,1080))':"
+    "'if(gt(iw,ih),min(ih,1080),min(ih,1920))':"
+    "force_original_aspect_ratio=decrease,"
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+)
 
 _ALLOWED_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
 ALLOWED_YOUTUBE_HOSTS = frozenset(
@@ -49,6 +55,7 @@ class MediaInfo:
     video_codec: str | None
     audio_codec: str | None
     source_path: Path
+    fps: float | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +115,20 @@ def _parse_float(raw: Any) -> float:
     return value if value > 0 else 0.0
 
 
+def _parse_fps(raw: Any) -> float | None:
+    if not isinstance(raw, str) or not raw or raw == "0/0":
+        return None
+    if "/" in raw:
+        num_s, den_s = raw.split("/", 1)
+        try:
+            num, den = float(num_s), float(den_s)
+        except ValueError:
+            return None
+        return round(num / den, 3) if den > 0 and num > 0 else None
+    val = _parse_float(raw)
+    return round(val, 3) if val > 0 else None
+
+
 def probe_media(path: Path) -> MediaInfo:
     """Inspect a media file with `ffprobe` and return its key metadata."""
     try:
@@ -161,6 +182,12 @@ def probe_media(path: Path) -> MediaInfo:
 
     width = int(video_stream.get("width") or 0) if video_stream else 0
     height = int(video_stream.get("height") or 0) if video_stream else 0
+    fps = (
+        _parse_fps(video_stream.get("avg_frame_rate"))
+        or _parse_fps(video_stream.get("r_frame_rate"))
+        if video_stream
+        else None
+    )
     size_bytes = path.stat().st_size if path.exists() else 0
 
     return MediaInfo(
@@ -173,6 +200,7 @@ def probe_media(path: Path) -> MediaInfo:
         video_codec=video_stream.get("codec_name") if video_stream else None,
         audio_codec=audio_stream.get("codec_name") if audio_stream else None,
         source_path=path,
+        fps=fps,
     )
 
 
@@ -529,3 +557,76 @@ def download_youtube_video(
         raise
 
     return video_id, video_dir, info, media_info
+
+
+def make_working_copy(source_path: Path, video_dir: Path) -> MediaInfo:
+    """Convert `source_path` to `video_dir/work.mp4` (H.264, AAC, CFR 30 fps, <=1080p)."""
+    work_path = video_dir / "work.mp4"
+    tmp_path = video_dir / "work.tmp.mp4"
+
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(source_path),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0",
+        "-vf",
+        WORK_VIDEO_FILTER,
+        "-fps_mode",
+        "cfr",
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise IngestError(
+                "transcode_failed",
+                "Could not prepare this video for clipping.",
+            )
+        tmp_path.replace(work_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise IngestError(
+            "ffmpeg_missing",
+            "Video processing tool (ffmpeg) is not installed.",
+        ) from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return probe_media(work_path)

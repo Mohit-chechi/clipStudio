@@ -20,6 +20,7 @@ from app.pipeline.ingest import (
     generate_video_id,
     get_video_dir,
     ingest_local_file,
+    make_working_copy,
     validate_media_info,
     validate_video_id,
     validate_youtube_url,
@@ -32,10 +33,12 @@ def _make_test_video(
     with_video: bool = True,
     with_audio: bool = True,
     duration: int = 2,
+    size: str = "320x180",
+    rate: int = 30,
 ) -> Path:
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
     if with_video:
-        cmd += ["-f", "lavfi", "-i", f"testsrc=duration={duration}:size=320x180:rate=30"]
+        cmd += ["-f", "lavfi", "-i", f"testsrc=duration={duration}:size={size}:rate={rate}"]
     if with_audio:
         cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={duration}"]
     if with_video:
@@ -497,3 +500,62 @@ def test_download_youtube_video_failure_cleans_up_folder(tmp_path: Path) -> None
     assert exc_info.value.code == "file_too_large"
     assert exc_info.value.message == "This file is larger than 4 GB."
     assert list(videos_root.iterdir()) == []
+
+
+def test_make_working_copy_landscape_24fps_to_30fps_cfr(tmp_path: Path) -> None:
+    src = _make_test_video(
+        tmp_path / "source_24.mp4", duration=1, size="1280x720", rate=24
+    )
+    video_dir = tmp_path / "out"
+    video_dir.mkdir()
+
+    info = make_working_copy(src, video_dir)
+
+    assert info.source_path == video_dir / "work.mp4"
+    assert info.source_path.exists()
+    assert not (video_dir / "work.tmp.mp4").exists()
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.width == 1280
+    assert info.height == 720
+    assert info.fps == pytest.approx(30.0, abs=0.5)
+
+
+def test_make_working_copy_caps_oversized_landscape_and_portrait(
+    tmp_path: Path,
+) -> None:
+    land_src = _make_test_video(
+        tmp_path / "big_land.mp4", duration=1, size="2200x1238", rate=25
+    )
+    land_dir = tmp_path / "land"
+    land_dir.mkdir()
+    land = make_working_copy(land_src, land_dir)
+    assert land.width <= 1920 and land.height <= 1080
+    assert land.width % 2 == 0 and land.height % 2 == 0
+    assert land.width > land.height
+    assert land.fps == pytest.approx(30.0, abs=0.5)
+
+    port_src = _make_test_video(
+        tmp_path / "big_port.mp4", duration=1, size="1200x2134", rate=25
+    )
+    port_dir = tmp_path / "port"
+    port_dir.mkdir()
+    port = make_working_copy(port_src, port_dir)
+    assert port.width <= 1080 and port.height <= 1920
+    assert port.width % 2 == 0 and port.height % 2 == 0
+    assert port.height > port.width
+    assert port.fps == pytest.approx(30.0, abs=0.5)
+
+
+def test_make_working_copy_failure_cleans_temp_file(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.mp4"
+    bad.write_text("not a video", encoding="utf-8")
+    video_dir = tmp_path / "out"
+    video_dir.mkdir()
+
+    with pytest.raises(IngestError) as exc_info:
+        make_working_copy(bad, video_dir)
+
+    assert exc_info.value.code == "transcode_failed"
+    assert not (video_dir / "work.tmp.mp4").exists()
+    assert not (video_dir / "work.mp4").exists()

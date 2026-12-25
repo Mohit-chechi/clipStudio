@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Milestone 2 — Step 2.5 (`yt-dlp` download up to 1080p with progress) done
-- **Next step:** Milestone 2 — Step 2.6 (Make working copy `work.mp4`: H.264, AAC, constant 30 fps, <= 1080p)
+- **Current step:** Milestone 2 — Step 2.6 (`work.mp4` working copy) done
+- **Next step:** Milestone 2 — Step 2.7 (`preview.mp4` light 720p browser preview with `+faststart`)
 
 ## Done
 
@@ -28,7 +28,8 @@
   - **2.2 Local file:** Extended `backend/app/pipeline/ingest.py` with `MediaInfo`, `probe_media()` (`ffprobe` JSON, `shell=False`), `validate_media_info()` (4 GB & 2-hour limits, video + audio required, exact guide messages), and `ingest_local_file()` (copies to `source<safe_ext>`, cleans up folder on failure). Added real FFmpeg/ffprobe tests in `backend/tests/test_ingest.py` (`c472ffd`).
   - **2.3 Check the link:** Added `validate_youtube_url()` in `backend/app/pipeline/ingest.py` (HTTPS only, exact host allowlist `youtube.com`/`www.youtube.com`/`m.youtube.com`/`youtu.be`, blocks userinfo/ports/playlists/bad IDs, honors `ALLOW_YOUTUBE_LINKS`, normalizes to single-video URL) and 27 new test cases in `backend/tests/test_ingest.py` (`e9b48df`).
   - **2.4 Read before downloading:** Installed `yt-dlp[default]` (`2026.12.12` + `yt-dlp-ejs 0.9.0`, locked in `uv.lock`). Added `YouTubeInfo`, `_map_ytdlp_error()`, and `fetch_youtube_info()` (`--dump-single-json --no-playlist`, `shell=False`, no cookies/proxies, refuses live/upcoming/>2h) with 9 new unit tests + live metadata check (`jNQXAC9IVRw`) (`3c319a6`).
-  - **2.5 Download:** Added `YOUTUBE_FORMAT` (`bv*[height<=1080]+ba/b[height<=1080]`), `_find_downloaded_source()`, and `download_youtube_video()` (`--no-playlist`, `--merge-output-format mp4`, `--max-filesize 4G`, progress callback via `--progress-template`, `shell=False`, no cookies/proxies, cleanup on failure) plus unit tests and a real live download test (`jNQXAC9IVRw`).
+  - **2.5 Download:** Added `YOUTUBE_FORMAT` (`bv*[height<=1080]+ba/b[height<=1080]`), `_find_downloaded_source()`, and `download_youtube_video()` (`--no-playlist`, `--merge-output-format mp4`, `--max-filesize 4G`, progress callback via `--progress-template`, `shell=False`, no cookies/proxies, cleanup on failure) plus unit tests and a real live download test (`jNQXAC9IVRw`) (`1e5c5de`).
+  - **2.6 Working copy:** Added `WORK_VIDEO_FILTER`, `fps` parsing in `probe_media()`, and `make_working_copy()` (H.264 `libx264` CRF 20 `fast`, AAC 192k 48 kHz stereo, CFR 30 fps via `-fps_mode cfr`, caps landscape at 1920×1080 & portrait at 1080×1920 without upscaling, even dimensions, atomic `work.tmp.mp4` -> `work.mp4`, `shell=False`) with 3 real FFmpeg tests.
 
 ## Known problems / open notes
 
