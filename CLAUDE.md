@@ -1,6 +1,7 @@
 # CLAUDE.md — ClipStudio Working Rules & Commands
 
 Read `BUILD_GUIDE.md`, `CLAUDE.md`, and `PROGRESS.md` before doing any work.
+Read DESIGN.md before any screen work. BUILD_PLAN.md wins over BUILD_GUIDE.md.
 
 ## Project location & hardware notes
 
