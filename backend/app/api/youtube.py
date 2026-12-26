@@ -65,7 +65,7 @@ def youtube_callback(
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
-) -> dict[str, Any]:
+) -> RedirectResponse:
     if error:
         raise http_error(
             400,
@@ -114,7 +114,7 @@ def youtube_callback(
         db.add(account)
         db.commit()
 
-    return {"connected": True, "channel_name": channel_name}
+    return RedirectResponse(url="/settings?youtube=connected", status_code=302)
 
 
 @router.get("/account")

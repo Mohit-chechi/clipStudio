@@ -98,9 +98,11 @@ def test_youtube_oauth_connect_state_encrypt_account_and_disconnect(
 
         # Fresh state -> callback succeeds, stores ENCRYPTED tokens, never leaks them.
         state2 = alice.get("/api/youtube/connect").json()["state"]
-        cb = alice.get(f"/api/youtube/callback?code=abc&state={state2}")
-        assert cb.status_code == 200
-        assert cb.json() == {"connected": True, "channel_name": "Alice Studio"}
+        cb = alice.get(
+            f"/api/youtube/callback?code=abc&state={state2}", follow_redirects=False
+        )
+        assert cb.status_code == 302
+        assert cb.headers["location"] == "/settings?youtube=connected"
         assert "access-secret-123" not in cb.text
         assert "refresh-secret-456" not in cb.text
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import shutil
@@ -16,6 +17,7 @@ from app.config import VIDEOS_DIR, settings
 
 VIDEO_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 YOUTUBE_VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
+logger = logging.getLogger(__name__)
 _PROGRESS_PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 
 MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
@@ -354,6 +356,7 @@ def validate_youtube_url(
 
 def _map_ytdlp_error(stderr: str) -> IngestError:
     text = (stderr or "").lower()
+    logger.warning("yt-dlp failed: %s", (stderr or "")[-1500:])
     if "larger than max-filesize" in text:
         return IngestError("file_too_large", "This file is larger than 4 GB.")
     if any(
