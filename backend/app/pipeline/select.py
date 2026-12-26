@@ -234,6 +234,9 @@ def select_clips(
             )
 
     filtered = filter_bad_clips(all_candidates, length=length)
+    if not filtered:
+        # Nothing matched the chosen length: allow anything the editor itself accepts.
+        filtered = filter_bad_clips(all_candidates, length=(20, 90))
     return filtered[:count]
 
 
