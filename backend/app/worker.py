@@ -346,6 +346,7 @@ def process_video_job(
         clip_count = video.clip_count
         length_choice = video.length_choice
         default_style: CaptionStyle = video.style  # type: ignore[assignment]
+        language = None if video.language == "auto" else video.language
 
     video_dir = d.videos_dir / job.video_id
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -441,6 +442,7 @@ def process_video_job(
         transcript = d.transcribe_video(
             video_dir,
             on_progress=lambda pct: reporter.report("transcribe", pct),
+            **({} if language == "en" else {"language": language}),
         )
     reporter.report("transcribe", 100)
 

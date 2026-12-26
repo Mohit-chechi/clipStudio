@@ -54,6 +54,7 @@ class CompleteUploadRequest(BaseModel):
     clip_count: int = Field(default=5, ge=2, le=10)
     length_choice: Literal["short", "medium", "long"] = "medium"
     style: Literal["bold_pop", "boxed", "clean"] = "bold_pop"
+    language: Literal["auto", "en", "hi"] = "auto"
     rights_confirmed: bool = False
 
 
@@ -269,6 +270,7 @@ def complete_upload(
             clip_count=payload.clip_count,
             length_choice=payload.length_choice,
             style=payload.style,
+            language=payload.language,
             rights_confirmed=True,
         )
         job = Job(

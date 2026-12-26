@@ -45,7 +45,7 @@ class TranscriptResult:
 SENTENCE_PAUSE_SECONDS = 0.8
 MAX_SENTENCE_WORDS = 40
 MIN_TRANSCRIPT_WORDS = 50
-_SENTENCE_END_CHARS = (".", "?", "!")
+_SENTENCE_END_CHARS = (".", "?", "!", "\u0964", "\u0965")  # includes the Hindi full stops
 
 
 class TranscribeError(RuntimeError):
@@ -138,12 +138,16 @@ def transcribe_audio(
     download_root: Path = WHISPER_CACHE_DIR,
     on_progress: Callable[[float], None] | None = None,
     model_factory: Callable[..., Any] | None = None,
+    language: str | None = "en",
 ) -> tuple[list[Word], float]:
-    """Stream-transcribe `audio_path` in English with word timings and VAD filtering."""
+    """Stream-transcribe `audio_path` with word timings. `language=None` means auto-detect."""
     if not audio_path.exists() or not audio_path.is_file():
         raise TranscribeError("audio_missing", "Audio file was not found.")
 
-    chosen_model = model_name or settings.whisper_model
+    default_model = settings.whisper_model
+    if language != "en" and default_model.endswith(".en"):
+        default_model = settings.whisper_model_multi  # ".en" models only understand English
+    chosen_model = model_name or default_model
     chosen_device = device or settings.whisper_device
     chosen_compute = compute_type or settings.whisper_compute_type
     factory = model_factory or _default_model_factory
@@ -155,12 +159,11 @@ def transcribe_audio(
     duration = 0.0
 
     try:
-        segments, info = model.transcribe(
-            str(audio_path),
-            language="en",
-            word_timestamps=True,
-            vad_filter=True,
-        )
+        options = {"word_timestamps": True, "vad_filter": True}
+        segments, info = model.transcribe(str(audio_path), language=language, **options)
+        # Spoken Hindi is sometimes auto-detected as Urdu, which writes a different script.
+        if language is None and getattr(info, "language", "") == "ur":
+            segments, info = model.transcribe(str(audio_path), language="hi", **options)
 
         duration = float(getattr(info, "duration", 0.0) or 0.0)
         last_end = 0.0
@@ -304,6 +307,7 @@ def transcribe_video(
     on_progress: Callable[[float], None] | None = None,
     model_factory: Callable[..., Any] | None = None,
     enforce_min_words: bool = True,
+    language: str | None = "en",
 ) -> TranscriptResult:
     """Extract audio (if needed), transcribe, guard >=50 words, save JSON, build sentences."""
     t0 = time.perf_counter()
@@ -320,6 +324,7 @@ def transcribe_video(
         download_root=download_root,
         on_progress=on_progress,
         model_factory=model_factory,
+        language=language,
     )
     if enforce_min_words:
         ensure_enough_speech(words)

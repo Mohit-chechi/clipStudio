@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     ollama_model: str = ""
 
     whisper_model: str = "small.en"
+    whisper_model_multi: str = "small"  # used for Hindi and Auto
     whisper_device: Literal["cuda", "cpu"] = "cpu"
     whisper_compute_type: str = "int8"
 

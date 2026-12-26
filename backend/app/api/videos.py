@@ -35,6 +35,7 @@ class CreateVideoRequest(BaseModel):
     clip_count: int = Field(default=5, ge=2, le=10)
     length_choice: Literal["short", "medium", "long"] = "medium"
     style: Literal["bold_pop", "boxed", "clean"] = "bold_pop"
+    language: Literal["auto", "en", "hi"] = "auto"
     rights_confirmed: bool = False
 
 
@@ -84,6 +85,7 @@ def _serialize_video(video: Video, job: Job | None, clip_count_total: int = 0) -
         "clip_count_ready": clip_count_total,
         "length_choice": video.length_choice,
         "style": video.style,
+        "language": video.language,
         "rights_confirmed": video.rights_confirmed,
         "created_at": video.created_at,
         "job": _serialize_job(job),
@@ -175,6 +177,7 @@ def create_video_from_link(
             status="waiting",
             clip_count=payload.clip_count,
             length_choice=payload.length_choice,
+            language=payload.language,
             style=payload.style,
             rights_confirmed=True,
         )
