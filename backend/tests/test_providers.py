@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from app.config import SettingsError
+from app.config import SettingsError, settings
 from app.pipeline.transcribe import Sentence
 from app.providers.gemini import GeminiClipProvider
 from app.providers.llm_base import (
@@ -246,7 +246,10 @@ def test_ollama_unreachable_preserves_plain_error() -> None:
     assert exc_info.value.code == "ollama_unreachable"
 
 
-def test_real_providers_validate_settings_and_do_not_fake_results() -> None:
+def test_real_providers_validate_settings_and_do_not_fake_results(monkeypatch) -> None:
+    # Ignore whatever keys are in the real .env file.
+    for name in ("gemini_api_key", "gemini_model", "ollama_model"):
+        monkeypatch.setattr(settings, name, "")
     sents = _sample_sentences()
 
     with pytest.raises(SettingsError):
