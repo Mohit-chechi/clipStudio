@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Backend **COMPLETE** + `README.md` added (live `uvicorn` smoke check passed) — paused waiting for user choice (`.env` live test vs frontend redesign)
-- **Next step:** User fills in `M:\clipstudio\.env` for live AI/YouTube verification and/or gives visual direction for the fresh frontend redesign
+- **Current step:** Ready-made patches **P01–P11 applied and verified** (`171 passed`, `ruff` clean, `npm run lint` 0 errors, `npm run build` passed) — **paused** before Part B (Hindi test) and Part C (`F1`–`F11`)
+- **Next step:** Run `BUILD_PLAN.md` Part B (verify `http://localhost:8000` login and test Hindi transcription/captions at `/dev`) before starting screen chunk `F1`
 
 ## Done
 
@@ -96,6 +96,21 @@
 - **Milestone 14 backend ops**
   - **14.1/14.2/14.7 Ops & SPA serving:** Added `backend/app/ops.py` (`cleanup_old_sources()` deleting only `source.*` older than N days inside valid 32-hex video folders; WAL-safe online `backup_database()` via `sqlite3.Connection.backup()`), `POST /api/password` (verifies current password, updates Argon2id hash, revokes other sessions), CLI commands `cleanup-sources` & `backup-db`, FastAPI SPA fallback (never hijacks `/api/` or `/data/`), periodic `check_scheduled_posts()` inside `run_worker_loop()`, and `start.ps1` (refreshes `PATH`, binds `127.0.0.1:8000`) + tests in `backend/tests/test_ops.py` (`fa9d1a4`).
   - **README & live ASGI smoke check:** Added `M:\clipstudio\README.md` (architecture diagram, setup, run commands, Tailscale, limits, privacy, security, college evaluation guide, credits) and verified a real `uvicorn` server on `127.0.0.1:8000` serves `/api/health` (200), blocks `/api/me` (401), and blocks CSRF-less `/api/login` (403).
+- **Build plan, patches P01–P11 & live English test**
+  - **Temp console & YouTube worker fix:** Added temporary backend test console (`d1ca89c`) and fixed `worker.py` to move `media_info.source_path` instead of the download directory on YouTube ingest with regression test (`4e8ef7d`). Verified live end-to-end YouTube run on *These Habits Are Destroying Your Life | Mel Robbins | Raj Shamani Clips* (`08f2533e...`, `ready`, 2 clips).
+  - **Plan docs & restore point:** Added `BUILD_PLAN.md` and `DESIGN.md`, updated `CLAUDE.md` (`ac5b4bd`), tagged `before-fixes`, and backed up DB to `data/backups/app-20261226-232547.db`. Baseline pytest matched `162 passed, 1 failed` (`test_real_providers_validate_settings_and_do_not_fake_results`).
+  - **Applied patches P01–P11 from `M:\patches\`:**
+    - `P01` `01-tests-and-face-model.patch` (`e5518aa`) — face model already present; `163 passed`, `ruff` clean.
+    - `P02` `02-new-database-columns.patch` (`a32c0fd`) — backed up DB (`data/backups/app-20261226-232631.db`), ran `init_db()`; `164 passed`, `ruff` clean. Old Mel Robbins video verified intact (`language='en'`).
+    - `P03` `03-publish-fixes.patch` (`0414062`) — `165 passed`, `ruff` clean.
+    - `P04` `04-safer-actions-and-job-status.patch` (`b8b42c2`) — `165 passed`, `ruff` clean.
+    - `P05` `05-youtube-redirect-and-logs.patch` (`46745c8`) — `165 passed`, `ruff` clean.
+    - `P06` `06-hindi-listening.patch` (`7d944cd`) — `165 passed`, `ruff` clean.
+    - `P07` `07-hindi-captions-and-thumbnails.patch` (`e584629`) — `169 passed`, `ruff` clean.
+    - `P08` `08-better-clip-choosing.patch` (`c929b85`) — `169 passed`, `ruff` clean.
+    - `P09` `09-design-foundation-and-login.patch` (`cfd929f`) — `npm ci` (0 vulns), `npm run lint` (0 errors, 3 warnings), `npm run build` passed (bundle size warning expected until `F11`), `169 passed`, `ruff` clean.
+    - `P10` `10-shared-data-helpers.patch` (`dbd663b`) — `npm run build` passed, `169 passed`, `ruff` clean.
+    - `P11` `11-refresh-thumbnail-after-rerender.patch` (`e8c1945`) — `171 passed`, `ruff` clean.
 
 ## Known problems / open notes
 
