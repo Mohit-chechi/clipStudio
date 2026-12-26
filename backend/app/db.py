@@ -55,7 +55,23 @@ def init_db(engine: Engine | None = None) -> Engine:
     """Ensure all database tables exist on `engine` (defaults to `data/app.db`)."""
     target = engine or get_engine()
     SQLModel.metadata.create_all(target)
+    _add_missing_columns(target)
     return target
+
+
+# create_all() never changes an existing table, so new columns are listed here.
+_NEW_COLUMNS = (
+    ("videos", "language", "VARCHAR(8) NOT NULL DEFAULT 'en'"),
+    ("jobs", "post_id", "VARCHAR"),
+)
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    with engine.begin() as conn:
+        for table, column, ddl in _NEW_COLUMNS:
+            existing = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
 
 def get_db_session(engine: Engine | None = None) -> Iterator[DBSession]:

@@ -56,6 +56,7 @@ class Video(SQLModel, table=True):
     clip_count: int = Field(default=5, ge=2, le=10)
     length_choice: str = Field(default="medium", max_length=16)
     style: str = Field(default="bold_pop", max_length=32)
+    language: str = Field(default="en", max_length=8)  # en | hi | auto
     rights_confirmed: bool = Field(default=False)
     created_at: str = Field(default_factory=utc_now_iso, index=True)
 
@@ -100,6 +101,7 @@ class Job(SQLModel, table=True):
         ondelete="CASCADE",
         index=True,
     )
+    post_id: str | None = Field(default=None, index=True)  # set for publish_post
     type: str = Field(max_length=32)  # process_video | render_clip | publish_post
     stage: str = Field(default="get", max_length=32)
     status: str = Field(default="queued", index=True, max_length=32)
