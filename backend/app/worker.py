@@ -85,6 +85,7 @@ CLAIM_NEXT_JOB_SQL = text(
         id,
         video_id,
         clip_id,
+        post_id,
         type,
         stage,
         status,
@@ -147,6 +148,7 @@ def claim_next_job(engine: Engine) -> Job | None:
         id=str(row["id"]),
         video_id=str(row["video_id"]),
         clip_id=None if row["clip_id"] is None else str(row["clip_id"]),
+        post_id=None if row["post_id"] is None else str(row["post_id"]),
         type=str(row["type"]),
         stage=str(row["stage"]),
         status=str(row["status"]),
@@ -746,11 +748,15 @@ def publish_post_job(
     """Upload a scheduled clip to YouTube as private + publishAt UTC (resumable)."""
     d = deps or WorkerDeps()
     with DBSession(engine) as db:
-        post = db.exec(
-            select(Post).where(Post.clip_id == job.clip_id, Post.status.in_(("draft", "uploading", "failed")))  # type: ignore[attr-defined]
-            if job.clip_id
-            else select(Post).where(Post.id == "__none__")
-        ).first()
+        query = select(Post).where(
+            Post.clip_id == job.clip_id,
+            Post.status.in_(("draft", "uploading", "failed")),  # type: ignore[attr-defined]
+        )
+        if job.post_id:
+            query = query.where(Post.id == job.post_id)
+        post = db.exec(query).first() if job.clip_id else None
+        if job.post_id and post is None:
+            return  # that post was cancelled, deleted or already uploaded
         if post is None:
             # Also check if a post for this clip already has a YouTube ID (no double posts).
             if job.clip_id:
@@ -848,7 +854,7 @@ def publish_post_job(
         p = db.get(Post, target_post_id)
         if p is not None:
             p.youtube_id = youtube_id
-            p.status = "scheduled" if p.publish_at else "posted"
+            p.status = "scheduled" if p.publish_at else "private"  # uploads are always private
             p.error = None
             db.add(p)
             db.commit()

@@ -228,10 +228,18 @@ def queue_post_publish(
                 "already_uploaded",
                 "This post has already been uploaded to YouTube.",
             )
+        if post.status == "cancelled":
+            raise http_error(400, "post_cancelled", "This post was cancelled. Create a new one.")
         clip = db.get(Clip, post.clip_id)
         if clip is None or not clip.file_path:
             raise http_error(400, "clip_not_ready", "Render this clip before scheduling.")
+        waiting = db.exec(
+            select(Job).where(Job.post_id == post.id, Job.status.in_(("queued", "running")))  # type: ignore[attr-defined]
+        ).first()
+        if waiting is not None:
+            return {"job": _serialize_job(waiting)}
         job = Job(
+            post_id=post.id,
             video_id=clip.video_id,
             clip_id=clip.id,
             type="publish_post",

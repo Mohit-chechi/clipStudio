@@ -124,6 +124,75 @@ def test_publish_post_job_uploads_private_scheduled_and_blocks_double_post(
         engine.dispose()
 
 
+def test_publish_job_uploads_the_post_it_was_queued_for(tmp_path: Path, monkeypatch) -> None:
+    from app import worker as worker_mod
+
+    monkeypatch.setattr(worker_mod.settings, "google_client_id", "cid")
+    monkeypatch.setattr(worker_mod.settings, "google_client_secret", "csecret")
+    monkeypatch.setattr(worker_mod.settings, "token_key", "tok-key")
+
+    engine = create_db_engine(tmp_path / "app.db")
+    videos_dir = tmp_path / "videos"
+    init_db(engine)
+    try:
+        user = create_user(engine, "carol", "password-3")
+        with DBSession(engine) as db:
+            video = Video(
+                user_id=user.id,
+                source_type="upload",
+                title="Two posts",
+                status="ready",
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            clip = Clip(
+                video_id=video.id,
+                start=0.0,
+                end=30.0,
+                headline="Clip",
+                file_path=f"{video.id}/clips/c1/clip.mp4",
+            )
+            db.add(clip)
+            db.flush()
+            first = Post(clip_id=clip.id, user_id=user.id, title="First", status="draft")
+            second = Post(clip_id=clip.id, user_id=user.id, title="Second", status="draft")
+            acct = YouTubeAccount(
+                user_id=user.id,
+                channel_name="Carol",
+                encrypted_access_token=encrypt_token("tok", "tok-key"),
+                encrypted_refresh_token=encrypt_token("ref", "tok-key"),
+                token_expires_at=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            )
+            db.add_all([first, second, acct])
+            db.flush()
+            db.add(
+                Job(
+                    video_id=video.id,
+                    clip_id=clip.id,
+                    post_id=second.id,
+                    type="publish_post",
+                    status="queued",
+                )
+            )
+            db.commit()
+            vid_id, first_id, second_id = video.id, first.id, second.id
+
+        mp4 = videos_dir / vid_id / "clips" / "c1" / "clip.mp4"
+        mp4.parent.mkdir(parents=True)
+        mp4.write_bytes(b"mp4-bytes")
+
+        fake_yt = _FakeYouTubeUploader()
+        deps = WorkerDeps(videos_dir=videos_dir, youtube_client=fake_yt)
+        assert run_once(engine, deps=deps) is True
+        assert fake_yt.init_calls[0]["title"] == "Second"
+        with DBSession(engine) as db:
+            assert db.get(Post, first_id).status == "draft"
+            assert db.get(Post, second_id).status == "private"  # no publish time given
+    finally:
+        engine.dispose()
+
+
 def test_publish_post_marks_reconnect_on_invalid_grant(
     tmp_path: Path,
     monkeypatch,
