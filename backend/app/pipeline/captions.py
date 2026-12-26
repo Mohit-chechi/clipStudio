@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from app.pipeline.text import has_devanagari
 from app.pipeline.transcribe import Word
 
 MAX_CAPTION_WORDS = 4
@@ -27,7 +28,9 @@ ASS_CYAN = "&H00C8B832&"    # #32B8C8 in ASS BGR order
 ASS_WHITE = "&H00FFFFFF&"
 ASS_BLACK = "&H00000000&"
 ASS_DARK_BOX = "&H40101010&"
-_BREAK_PUNCT = (".", ",", "?", "!", ";", ":")
+_BREAK_PUNCT = (".", ",", "?", "!", ";", ":", "\u0964", "\u0965")
+DEVANAGARI_FONT_NAME = "Poppins ExtraBold"
+DEVANAGARI_SIZE_SCALE = 1.35  # Poppins has tall line spacing, so it looks small without this
 
 CaptionStyle = Literal["bold_pop", "boxed", "clean"]
 CaptionPosition = Literal["lower", "middle"]
@@ -234,6 +237,15 @@ def build_ass_content(
     ]
     groups = group_caption_words(clip_words)
 
+    # Montserrat and Inter have no Hindi letters, so switch font when Hindi is present.
+    all_text = " ".join([headline or "", *(w.text for g in groups for w in g.words)])
+    hindi = has_devanagari(all_text)
+    caption_font = DEVANAGARI_FONT_NAME if hindi else spec.font_name
+    headline_font = DEVANAGARI_FONT_NAME if hindi else HEADLINE_FONT_NAME
+    scale = DEVANAGARI_SIZE_SCALE if hindi else 1.0
+    caption_size = round(spec.font_size * scale)
+    headline_size = round(HEADLINE_FONT_SIZE * scale)
+
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -250,7 +262,7 @@ def build_ass_content(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Default,{spec.font_name},{spec.font_size},{spec.primary_color},"
+            f"Style: Default,{caption_font},{caption_size},{spec.primary_color},"
             f"{active_color},{spec.outline_color},{spec.back_color},"
             f"{spec.bold},0,0,0,100,100,0,0,{spec.border_style},{spec.outline},"
             f"{spec.shadow},{alignment},{CAPTION_SAFE_MARGIN_X},"
@@ -259,7 +271,7 @@ def build_ass_content(
     ]
     if include_headline:
         lines.append(
-            f"Style: Headline,{HEADLINE_FONT_NAME},{HEADLINE_FONT_SIZE},"
+            f"Style: Headline,{headline_font},{headline_size},"
             f"{ASS_WHITE},{ASS_WHITE},{ASS_BLACK},&H80000000&,"
             f"0,0,0,0,100,100,0,0,1,{HEADLINE_OUTLINE},{HEADLINE_SHADOW},"
             f"8,{CAPTION_SAFE_MARGIN_X},{CAPTION_SAFE_MARGIN_X},"

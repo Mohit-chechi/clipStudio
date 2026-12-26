@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -11,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from app.config import PROJECT_ROOT
 from app.pipeline.crop import YUNET_MODEL_PATH, load_yunet_detector
+from app.pipeline.text import has_devanagari
 
 THUMB_W = 1080
 THUMB_H = 1920
@@ -287,6 +291,85 @@ def _apply_readability_scrim(
     return Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
 
 
+DEVANAGARI_FONT_PATH = HEADLINE_FONT_PATH.with_name("Poppins-ExtraBold.ttf")
+
+
+def _ass_colour(hex_colour: str) -> str:
+    """'#RRGGBB' to the ASS '&HBBGGRR&' order."""
+    value = hex_colour.lstrip("#")
+    return f"&H{value[4:6]}{value[2:4]}{value[0:2]}&".upper()
+
+
+def _save_hindi_thumbnail(
+    background: Image.Image,
+    output_path: Path,
+    lines: list[tuple[str, str]],
+    position: ThumbPosition,
+) -> None:
+    """Write the headline with FFmpeg's libass, which joins Hindi letters correctly."""
+    if not DEVANAGARI_FONT_PATH.is_file():
+        raise ThumbnailError("font_missing", "The Hindi thumbnail font file was not found.")
+    size = 112
+    font = ImageFont.truetype(str(DEVANAGARI_FONT_PATH), size=size)
+    widest = max(font.getlength(text) for text, _ in lines)
+    max_width = THUMB_W - 2 * SAFE_MARGIN_X
+    if widest > max_width:
+        size = max(44, int(size * max_width / widest))
+
+    alignment, margin_v = {
+        "top": (8, TOP_MARGIN_Y),
+        "middle": (5, 0),
+        "bottom": (2, BOTTOM_MARGIN_Y),
+    }[position]
+    body = r"\N".join(
+        "{\\c" + _ass_colour(colour) + "}" + text.replace("{", "(").replace("}", ")")
+        for text, colour in lines
+    )
+    ass = "\n".join(
+        [
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            f"PlayResX: {THUMB_W}",
+            f"PlayResY: {THUMB_H}",
+            "WrapStyle: 0",
+            "",
+            "[V4+ Styles]",
+            (
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+                "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, "
+                "Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, "
+                "MarginV, Encoding"
+            ),
+            # ASS font size covers ascent + descent, so it is larger than the Pillow size.
+            (
+                f"Style: T,Poppins ExtraBold,{int(size * 1.4)},&H00FFFFFF,&H00FFFFFF,"
+                f"&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,2,{alignment},"
+                f"{SAFE_MARGIN_X},{SAFE_MARGIN_X},{margin_v},1"
+            ),
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            f"Dialogue: 0,0:00:00.00,0:00:05.00,T,,0,0,0,,{body}",
+            "",
+        ]
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        background.save(work / "bg.png")
+        (work / "text.ass").write_text(ass, encoding="utf-8")
+        (work / "fonts").mkdir()
+        shutil.copy2(DEVANAGARI_FONT_PATH, work / "fonts" / DEVANAGARI_FONT_PATH.name)
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", "bg.png",
+             "-vf", "ass=text.ass:fontsdir=fonts:shaping=complex",
+             "-frames:v", "1", "-q:v", "2", "out.jpg"],
+            cwd=work, capture_output=True, check=False, shell=False,
+        )
+        if result.returncode != 0:
+            raise ThumbnailError("thumbnail_failed", "Could not create the thumbnail.")
+        shutil.move(str(work / "out.jpg"), str(output_path))
+
+
 def render_thumbnail(
     frame_path: Path,
     output_path: Path,
@@ -321,6 +404,16 @@ def render_thumbnail(
             (THUMB_W, THUMB_H),
             method=Image.Resampling.LANCZOS,
         )
+
+    if any(has_devanagari(t) for t, _ in lines_with_colors):
+        shaded = _apply_readability_scrim(
+            canvas,
+            {"top": TOP_MARGIN_Y, "middle": THUMB_H // 2 - 150, "bottom": THUMB_H - BOTTOM_MARGIN_Y - 300}[position],
+            {"top": TOP_MARGIN_Y + 300, "middle": THUMB_H // 2 + 150, "bottom": THUMB_H - BOTTOM_MARGIN_Y}[position],
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        _save_hindi_thumbnail(shaded.convert("RGB"), output_path, lines_with_colors, position)
+        return output_path
 
     if lines_with_colors:
         temp_draw = ImageDraw.Draw(canvas)

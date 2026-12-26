@@ -26,7 +26,8 @@ from app.pipeline.transcribe import build_sentences, load_transcript
 
 router = APIRouter(prefix="/api/videos", tags=["videos"])
 
-_SAFE_SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+# keeps English and Hindi letters and digits
+_SAFE_SLUG_RE = re.compile(r"[^\w\u0900-\u097F-]+")
 
 
 class CreateVideoRequest(BaseModel):
