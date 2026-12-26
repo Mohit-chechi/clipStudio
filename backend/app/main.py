@@ -4,10 +4,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.auth import router as auth_router
 from app.api.clips import router as clips_router
+from app.api.jobs import router as jobs_router
 from app.api.posts import router as posts_router
 from app.api.uploads import router as uploads_router
 from app.api.videos import router as videos_router
@@ -31,6 +33,7 @@ app.include_router(uploads_router)
 app.include_router(videos_router)
 app.include_router(clips_router)
 app.include_router(posts_router)
+app.include_router(jobs_router)
 app.include_router(youtube_router)
 
 
@@ -70,6 +73,14 @@ async def _http_exception_handler(_request: Request, exc: HTTPException) -> JSON
         message,
         headers=dict(exc.headers) if exc.headers else None,
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Bad input (422) uses the same error shape as every other error."""
+    first = exc.errors()[0] if exc.errors() else {}
+    field = str(first.get("loc", ["value"])[-1])
+    return error_response(422, "invalid_input", f"Check the value of '{field}' and try again.")
 
 
 @app.middleware("http")

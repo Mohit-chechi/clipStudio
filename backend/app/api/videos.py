@@ -249,6 +249,13 @@ def delete_video(
         ).first()
         if video is None:
             raise not_found("Project was not found.")
+        busy = db.exec(
+            select(Job).where(Job.video_id == video.id, Job.status == "running")
+        ).first()
+        if busy is not None:
+            raise http_error(
+                409, "project_busy", "This project is still processing. Delete it when it finishes."
+            )
         db.delete(video)
         db.commit()
 

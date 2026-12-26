@@ -136,6 +136,13 @@ def queue_clip_render(
 ) -> dict[str, Any]:
     clip, video = get_owned_clip(engine, clip_id, current_user.id)
     with DBSession(engine) as db:
+        waiting = db.exec(
+            select(Job).where(
+                Job.clip_id == clip.id, Job.type == "render_clip", Job.status == "queued"
+            )
+        ).first()
+        if waiting is not None:
+            return {"job": _serialize_job(waiting)}
         job = Job(
             video_id=video.id,
             clip_id=clip.id,
