@@ -21,8 +21,8 @@
   --ss-border-strong: rgb(220 230 255 / 0.24);
 
   /* Typography */
-  --ss-font-heading: "Space Grotesk", system-ui, sans-serif;
-  --ss-font-sans: "Inter", system-ui, sans-serif;
+  --ss-font-heading: "Space Grotesk", "Noto Sans Devanagari", system-ui, sans-serif;
+  --ss-font-sans: "Inter", "Noto Sans Devanagari", system-ui, sans-serif;
   --ss-text-small: 0.875rem;   /* 14px */
   --ss-text-body: 1rem;        /* 16px */
   --ss-text-section: 1.25rem;  /* 20px */

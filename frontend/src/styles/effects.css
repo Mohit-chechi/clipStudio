@@ -1,0 +1,53 @@
+/* Shared "Aurora Glass" effects. Only these classes may create glows, blur or gradients. */
+
+:root {
+  --ss-gradient-action: linear-gradient(135deg, #5A49CF 0%, #6C5CE4 100%);
+  --ss-gradient-text: linear-gradient(90deg, #B7AEFF 0%, #7EDCE7 55%, #D2EE93 100%);
+  --ss-glass-bg: rgb(28 44 82 / 0.72);
+  --ss-glow: 0 10px 34px rgb(101 85 217 / 0.34);
+}
+
+.ss-aurora {
+  background-color: var(--ss-canvas);
+  background-image:
+    radial-gradient(60rem 36rem at 12% -10%, rgb(117 102 232 / 0.30), transparent 62%),
+    radial-gradient(52rem 34rem at 105% 8%, rgb(50 184 200 / 0.18), transparent 60%),
+    radial-gradient(48rem 30rem at 50% 115%, rgb(184 217 106 / 0.07), transparent 60%);
+  background-attachment: fixed;
+}
+
+.ss-glass {
+  background: var(--ss-glass-bg);
+  border: 1px solid var(--ss-border);
+  border-radius: var(--ss-radius-card);
+  backdrop-filter: blur(14px);
+}
+
+.ss-glass-hover {
+  transition:
+    border-color var(--ss-duration-base) var(--ss-ease-out),
+    box-shadow var(--ss-duration-base) var(--ss-ease-out),
+    transform var(--ss-duration-base) var(--ss-ease-out);
+}
+
+.ss-glass-hover:hover {
+  border-color: var(--ss-border-strong);
+  box-shadow: var(--ss-glow);
+  transform: translateY(-2px);
+}
+
+.ss-gradient-text {
+  background: var(--ss-gradient-text);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.ss-btn-primary {
+  background-image: var(--ss-gradient-action);
+  color: var(--ss-primary-text);
+}
+
+.ss-btn-primary:hover:not(:disabled) {
+  box-shadow: var(--ss-glow);
+}

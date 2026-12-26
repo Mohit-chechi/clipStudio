@@ -44,6 +44,11 @@ export async function apiRequest<T>(
   })
 
   if (!res.ok) {
+    // A session can expire while a page is open: go back to the sign-in page.
+    const signInCall = path === '/api/login' || path === '/api/me'
+    if (res.status === 401 && !signInCall && window.location.pathname !== '/dev') {
+      window.location.assign('/login')
+    }
     let code = `http_${res.status}`
     let message = `Request failed (${res.status}).`
     try {
@@ -143,19 +148,15 @@ export async function uploadFileInChunks(
     clip_count: number
     length_choice: 'short' | 'medium' | 'long'
     style: 'bold_pop' | 'boxed' | 'clean'
+    language?: 'auto' | 'en' | 'hi'
     rights_confirmed: boolean
     onProgress: (pct: number) => void
+    signal?: AbortSignal
   },
 ): Promise<{ video_id: string; job_id: string; title: string; status: string }> {
-  const init = await apiRequest<{
-    id: string
-    chunk_size: number
-    total_chunks: number
-    received_chunks: number[]
-  }>('/api/uploads', {
-    method: 'POST',
-    body: JSON.stringify({ file_name: file.name, size: file.size }),
-  })
+  // Remember the upload, so choosing the same file again continues where it stopped.
+  const resumeKey = `clipstudio-upload:${file.name}:${file.size}:${file.lastModified}`
+  const init = await findOrStartUpload(file, resumeKey)
 
   const chunkSize = init.chunk_size || CHUNK_SIZE_BYTES
   const received = new Set(init.received_chunks)
@@ -170,11 +171,13 @@ export async function uploadFileInChunks(
           await apiRequest(`/api/uploads/${init.id}/${i}`, {
             method: 'PUT',
             body: slice,
+            signal: opts.signal,
           })
           ok = true
           break
         } catch (err) {
           lastErr = err
+          if (opts.signal?.aborted) break
         }
       }
       if (!ok) throw lastErr
@@ -182,14 +185,64 @@ export async function uploadFileInChunks(
     opts.onProgress(Math.round(((i + 1) / init.total_chunks) * 100))
   }
 
-  return apiRequest(`/api/uploads/${init.id}/complete`, {
+  const done = await apiRequest<{
+    video_id: string
+    job_id: string
+    title: string
+    status: string
+  }>(`/api/uploads/${init.id}/complete`, {
     method: 'POST',
     body: JSON.stringify({
       title: opts.title || undefined,
       clip_count: opts.clip_count,
       length_choice: opts.length_choice,
       style: opts.style,
+      language: opts.language ?? 'auto',
       rights_confirmed: opts.rights_confirmed,
     }),
   })
+  forget(resumeKey)
+  return done
+}
+
+interface UploadState {
+  id: string
+  chunk_size: number
+  total_chunks: number
+  received_chunks: number[]
+}
+
+async function findOrStartUpload(file: File, resumeKey: string): Promise<UploadState> {
+  const oldId = remember(resumeKey)
+  if (oldId) {
+    try {
+      return await apiRequest<UploadState>(`/api/uploads/${oldId}`)
+    } catch {
+      forget(resumeKey) // the server no longer has it
+    }
+  }
+  const created = await apiRequest<UploadState>('/api/uploads', {
+    method: 'POST',
+    body: JSON.stringify({ file_name: file.name, size: file.size }),
+  })
+  remember(resumeKey, created.id)
+  return created
+}
+
+/** localStorage can be blocked; uploading must still work then. */
+function remember(key: string, value?: string): string | null {
+  try {
+    if (value !== undefined) localStorage.setItem(key, value)
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // nothing to clean up
+  }
 }
