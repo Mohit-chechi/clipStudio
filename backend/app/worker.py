@@ -632,6 +632,59 @@ def _apply_caption_edits(words: list[Word], raw_edits: str) -> list[Word]:
     ]
 
 
+def _refresh_thumbnail(
+    engine: Engine,
+    clip_id: str,
+    raw_path: Path,
+    clip_dir: Path,
+    d: WorkerDeps,
+) -> None:
+    """Make new thumbnail frames from the re-rendered clip, keeping the user's text.
+
+    A thumbnail problem must never fail the re-render, so errors are only logged.
+    """
+    with DBSession(engine) as db:
+        clip = db.get(Clip, clip_id)
+        if clip is None:
+            return
+        headline = clip.headline
+        chosen_name = clip.thumb_choice
+        saved_text = clip.thumb_text
+
+    try:
+        # raw_path has no captions burned in, so the frames are clean.
+        frames = d.select_best_frames(raw_path, clip_dir / "frames", keep=3)
+        if not frames:
+            return
+        names = [frame.path.name for frame in frames]
+        if chosen_name not in names:
+            chosen_name = names[0]
+        try:
+            options = json.loads(saved_text or "{}")
+        except json.JSONDecodeError:
+            options = {}
+        if not options.get("line1"):
+            lines = wrap_headline(headline)
+            options = {
+                "line1": lines[0] if lines else headline,
+                "line2": lines[1] if len(lines) > 1 else "",
+                "position": "top",
+            }
+        thumb_path = clip_dir / "thumbnail.jpg"
+        d.render_thumbnail(clip_dir / "frames" / chosen_name, thumb_path, **options)
+    except Exception:
+        logger.warning("Could not refresh the thumbnail for clip %s", clip_id, exc_info=True)
+        return
+
+    with DBSession(engine) as db:
+        db_clip = db.get(Clip, clip_id)
+        if db_clip is not None:
+            db_clip.thumb_path = _rel_video_path(thumb_path, d.videos_dir)
+            db_clip.thumb_choice = chosen_name
+            db.add(db_clip)
+            db.commit()
+
+
 def render_clip_job(
     engine: Engine,
     job: Job,
@@ -686,6 +739,7 @@ def render_clip_job(
         # burn_in_captions writes to clip.tmp.mp4 and replaces clip.mp4 only on success.
         d.burn_in_captions(raw_path, ass_path, final_mp4)
         d.write_srt_captions(words, start, end, srt_path)
+        _refresh_thumbnail(engine, job.clip_id, raw_path, clip_dir, d)
     finally:
         raw_path.unlink(missing_ok=True)
 
