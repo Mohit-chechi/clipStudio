@@ -28,6 +28,11 @@ YOUTUBE_FORMAT = (
     "bv*[height<=1080][ext=mp4][protocol^=http]+ba[ext=m4a][protocol^=http]/"
     "bv*[height<=1080]+ba/b[height<=1080]"
 )
+YOUTUBE_FALLBACK_FORMATS = (
+    YOUTUBE_FORMAT,
+    "bv*[height<=720][ext=mp4][vcodec^=avc1][protocol^=http]+ba[ext=m4a][protocol^=http]/b[height<=1080]",
+    "b[ext=mp4]/b",
+)
 WORK_VIDEO_FILTER = (
     "scale='if(gt(iw,ih),min(iw,1920),min(iw,1080))':"
     "'if(gt(iw,ih),min(ih,1080),min(ih,1920))':"
@@ -403,9 +408,28 @@ def _map_ytdlp_error(stderr: str) -> IngestError:
             "video_unavailable",
             "This video is private or unavailable.",
         )
+    if "http error 403" in text:
+        return IngestError(
+            "youtube_forbidden",
+            "YouTube blocked this download right now. Try again in a minute, or upload the video file instead.",
+        )
     return IngestError(
         "youtube_fetch_failed",
         "Could not read this YouTube link. Check the link and try again.",
+    )
+
+
+def _is_retryable_ytdlp_error(stderr: str) -> bool:
+    text = (stderr or "").lower()
+    return any(
+        hint in text
+        for hint in (
+            "http error 403",
+            "http error 5",
+            "timed out",
+            "connection reset",
+            "fragment not found",
+        )
     )
 
 
@@ -528,54 +552,75 @@ def download_youtube_video(
     )
 
     video_id, video_dir = create_video_dir(base_dir=base_dir)
-    cmd = [
-        sys.executable,
-        "-m",
-        "yt_dlp",
-        "--no-playlist",
-        "--no-warnings",
-        "--newline",
-        "--progress-template",
-        "download:%(progress._percent_str)s",
-        "--format",
-        YOUTUBE_FORMAT,
-        "--merge-output-format",
-        "mp4",
-        "--max-filesize",
-        "4G",
-        "--output",
-        str(video_dir / "source.%(ext)s"),
-        "--",
-        info.url,
-    ]
-
-    output_lines: list[str] = []
+    last_stderr = ""
     try:
-        with popen_factory(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=False,
-        ) as proc:
-            if proc.stdout is not None:
-                for line in proc.stdout:
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    match = _PROGRESS_PERCENT_RE.search(stripped)
-                    if match and "ERROR:" not in stripped:
-                        pct = max(0.0, min(100.0, float(match.group(1))))
-                        if on_progress is not None:
-                            on_progress(pct)
-                    else:
-                        output_lines.append(stripped)
-            returncode = proc.wait()
+        for attempt_idx, fmt in enumerate(YOUTUBE_FALLBACK_FORMATS):
+            if attempt_idx > 0:
+                for leftover in list(video_dir.iterdir()):
+                    if leftover.is_file():
+                        leftover.unlink(missing_ok=True)
+                    elif leftover.is_dir():
+                        shutil.rmtree(leftover, ignore_errors=True)
 
-        if returncode != 0:
-            raise _map_ytdlp_error("\n".join(output_lines))
+            cmd = [
+                sys.executable,
+                "-m",
+                "yt_dlp",
+                "--no-playlist",
+                "--no-warnings",
+                "--newline",
+                "--progress-template",
+                "download:%(progress._percent_str)s",
+                "--format",
+                fmt,
+                "--merge-output-format",
+                "mp4",
+                "--max-filesize",
+                "4G",
+                "--output",
+                str(video_dir / "source.%(ext)s"),
+                "--",
+                info.url,
+            ]
+
+            output_lines: list[str] = []
+            with popen_factory(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                shell=False,
+            ) as proc:
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        stripped = line.strip()
+                        if not stripped:
+                            continue
+                        match = _PROGRESS_PERCENT_RE.search(stripped)
+                        if match and "ERROR:" not in stripped:
+                            pct = max(0.0, min(100.0, float(match.group(1))))
+                            if on_progress is not None:
+                                on_progress(pct)
+                        else:
+                            output_lines.append(stripped)
+                returncode = proc.wait()
+
+            if returncode == 0:
+                break
+
+            last_stderr = "\n".join(output_lines)
+            has_next = attempt_idx < len(YOUTUBE_FALLBACK_FORMATS) - 1
+            if has_next and _is_retryable_ytdlp_error(last_stderr):
+                logger.warning(
+                    "yt-dlp attempt %d failed transiently; retrying with fallback format.",
+                    attempt_idx + 1,
+                )
+                continue
+            raise _map_ytdlp_error(last_stderr)
+        else:
+            raise _map_ytdlp_error(last_stderr)
 
         source_path = _find_downloaded_source(video_dir)
         media_info = probe_media(source_path)

@@ -511,6 +511,90 @@ def test_download_youtube_video_failure_cleans_up_folder(tmp_path: Path) -> None
     assert list(videos_root.iterdir()) == []
 
 
+def test_download_youtube_video_retries_on_403_with_fallback_format(tmp_path: Path) -> None:
+    sample = _make_test_video(tmp_path / "sample.mp4", duration=2)
+    videos_root = tmp_path / "videos"
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Retry YT Video",
+            "duration": 2,
+            "is_live": False,
+            "live_status": "not_live",
+        }
+    )
+    seen_formats: list[str] = []
+
+    def _flaky_popen(cmd: list[str], **kwargs: Any) -> _FakePopen:
+        fmt = cmd[cmd.index("--format") + 1]
+        seen_formats.append(fmt)
+        out_idx = cmd.index("--output") + 1
+        out_path = Path(cmd[out_idx].replace("%(ext)s", "mp4"))
+        if len(seen_formats) == 1:
+            return _FakePopen(
+                lines=[
+                    " 100.0%\n",
+                    "ERROR: unable to download video data: HTTP Error 403: Forbidden\n",
+                ],
+                returncode=1,
+            )
+
+        def _write_file() -> None:
+            out_path.write_bytes(sample.read_bytes())
+
+        return _FakePopen(lines=[" 100.0%\n"], returncode=0, on_start=_write_file)
+
+    _vid, folder, yt_info, media_info = download_youtube_video(
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        base_dir=videos_root,
+        allow_youtube_links=True,
+        info_runner=_fake_runner(stdout=payload),
+        popen_factory=_flaky_popen,
+    )
+
+    assert len(seen_formats) == 2
+    assert seen_formats[0] == YOUTUBE_FORMAT
+    assert seen_formats[1] != YOUTUBE_FORMAT
+    assert yt_info.title == "Retry YT Video"
+    assert media_info.source_path == folder / "source.mp4"
+
+
+def test_download_youtube_video_maps_persistent_403_error(tmp_path: Path) -> None:
+    videos_root = tmp_path / "videos"
+    payload = json.dumps(
+        {
+            "id": "jNQXAC9IVRw",
+            "title": "Blocked YT Video",
+            "duration": 60,
+            "is_live": False,
+            "live_status": "not_live",
+        }
+    )
+    calls = 0
+
+    def _always_403(cmd: list[str], **kwargs: Any) -> _FakePopen:
+        nonlocal calls
+        calls += 1
+        return _FakePopen(
+            lines=["ERROR: unable to download video data: HTTP Error 403: Forbidden\n"],
+            returncode=1,
+        )
+
+    with pytest.raises(IngestError) as exc_info:
+        download_youtube_video(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            base_dir=videos_root,
+            allow_youtube_links=True,
+            info_runner=_fake_runner(stdout=payload),
+            popen_factory=_always_403,
+        )
+
+    assert calls == 3
+    assert exc_info.value.code == "youtube_forbidden"
+    assert "blocked this download" in exc_info.value.message.lower()
+    assert list(videos_root.iterdir()) == []
+
+
 def test_make_working_copy_landscape_24fps_to_30fps_cfr(tmp_path: Path) -> None:
     src = _make_test_video(
         tmp_path / "source_24.mp4", duration=1, size="1280x720", rate=24
