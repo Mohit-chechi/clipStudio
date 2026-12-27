@@ -194,6 +194,10 @@ def recover_interrupted_jobs(
     return RecoveryResult(requeued=requeued, failed=failed)
 
 
+class JobCancelled(RuntimeError):
+    """Raised internally when the user cancels a running job."""
+
+
 def update_job_progress(
     engine: Engine,
     job_id: str,
@@ -202,23 +206,27 @@ def update_job_progress(
     *,
     video_id: str | None = None,
     video_status: str | None = None,
-) -> None:
-    """Persist stage name and clamped progress (0..100) in a short DB transaction."""
+) -> bool:
+    """Persist stage name and clamped progress (0..100). Returns False if cancelled."""
     pct = max(0, min(100, progress))
     now = utc_now_iso()
     with DBSession(engine) as db:
         job = db.get(Job, job_id)
-        if job is not None:
-            job.stage = stage
-            job.progress = pct
-            job.updated_at = now
-            db.add(job)
+        if job is None:
+            return True
+        if job.status == "cancelled":
+            return False
+        job.stage = stage
+        job.progress = pct
+        job.updated_at = now
+        db.add(job)
         if video_id is not None and video_status is not None:
             video = db.get(Video, video_id)
             if video is not None:
                 video.status = video_status
                 db.add(video)
         db.commit()
+    return True
 
 
 def mark_job_done(
@@ -287,7 +295,7 @@ class _StageReporter:
             return
         self._last_stage = stage
         self._last_pct = pct
-        update_job_progress(
+        keep_going = update_job_progress(
             self._engine,
             self._job_id,
             stage,
@@ -295,6 +303,8 @@ class _StageReporter:
             video_id=self._video_id,
             video_status=video_status,
         )
+        if not keep_going:
+            raise JobCancelled("Job cancelled by user.")
         if self._hook is not None:
             self._hook(stage, pct)
 
@@ -1057,6 +1067,9 @@ def run_once(
             video_id=video_id_for_status,
             video_status="ready" if video_id_for_status else None,
         )
+    except JobCancelled:
+        # Keep the job's `cancelled` status and video's `failed` status intact.
+        return True
     except USER_SAFE_ERRORS as exc:
         mark_job_failed(engine, job.id, str(exc), video_id=video_id_for_status)
     except Exception as exc:  # noqa: BLE001 - isolate single-job failures in worker loop

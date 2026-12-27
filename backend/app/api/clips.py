@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import cv2
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
@@ -22,6 +23,8 @@ from app.api.videos import (
 from app.auth import get_current_user
 from app.db import get_engine
 from app.models import Clip, Job, User, Video
+from app.pipeline.crop import CropMode
+from app.pipeline.render import RenderError, render_tracked_vertical
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
@@ -50,6 +53,10 @@ class RenderThumbnailRequest(BaseModel):
     line1_color: str = "#FFFFFF"
     line2_color: str = "#FFD60A"
     position: Literal["top", "middle", "bottom"] = "top"
+
+
+class CaptureFrameRequest(BaseModel):
+    time: float = Field(ge=0.0)
 
 
 def get_owned_clip(engine: Engine, clip_id: str, user_id: str) -> tuple[Clip, Video]:
@@ -195,6 +202,70 @@ def get_clip_frame(
     if not frame_path.is_relative_to(root) or not frame_path.exists():
         raise not_found("Frame was not found.")
     return FileResponse(frame_path, media_type="image/jpeg")
+
+
+@router.post("/{clip_id}/frame")
+def capture_clip_frame(
+    clip_id: str,
+    payload: CaptureFrameRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    clip_length = max(0.0, float(clip.end) - float(clip.start))
+    if payload.time < 0.0 or payload.time > clip_length:
+        raise http_error(
+            400,
+            "invalid_time",
+            "Choose a moment inside the clip length.",
+        )
+
+    root = videos_dir.resolve()
+    video_dir = (root / video.id).resolve()
+    work_path = (video_dir / "work.mp4").resolve()
+    if not work_path.is_relative_to(root) or not work_path.exists():
+        raise not_found("Working video file was not found.")
+
+    frames_dir = (video_dir / "clips" / clip.id / "frames").resolve()
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    tmp_piece = (video_dir / "clips" / clip.id / "frame_capture.tmp.mp4").resolve()
+    out_frame = (frames_dir / "frame_9.jpg").resolve()
+    tmp_frame = (frames_dir / "frame_9.tmp.jpg").resolve()
+
+    abs_start = float(clip.start) + float(payload.time)
+    max_end = float(video.duration) if video.duration else float(clip.end)
+    abs_end = min(max_end, abs_start + 0.5)
+    if abs_end <= abs_start:
+        abs_start = max(0.0, abs_end - 0.5)
+
+    crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
+    try:
+        render_tracked_vertical(
+            work_path,
+            abs_start,
+            abs_end,
+            tmp_piece,
+            crop_mode=crop_mode,
+            crop_x=float(clip.crop_x),
+        )
+        cap = cv2.VideoCapture(str(tmp_piece))
+        try:
+            ok, frame = cap.read()
+        finally:
+            cap.release()
+        if not ok or frame is None:
+            raise http_error(400, "frame_extract_failed", "Could not capture that frame.")
+        if not cv2.imwrite(str(tmp_frame), frame, [cv2.IMWRITE_JPEG_QUALITY, 92]):
+            raise http_error(400, "frame_extract_failed", "Could not save that frame.")
+        tmp_frame.replace(out_frame)
+    except RenderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    finally:
+        tmp_piece.unlink(missing_ok=True)
+        tmp_frame.unlink(missing_ok=True)
+
+    return {"frame": {"name": "frame_9.jpg", "url": f"/api/clips/{clip.id}/frames/frame_9.jpg"}}
 
 
 @router.post("/{clip_id}/thumbnail")

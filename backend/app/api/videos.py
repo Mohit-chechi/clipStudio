@@ -74,7 +74,12 @@ def _serialize_job(job: Job | None) -> dict[str, Any] | None:
     }
 
 
-def _serialize_video(video: Video, job: Job | None, clip_count_total: int = 0) -> dict[str, Any]:
+def _serialize_video(
+    video: Video,
+    job: Job | None,
+    clip_count_total: int = 0,
+    cover_clip_id: str | None = None,
+) -> dict[str, Any]:
     return {
         "id": video.id,
         "source_type": video.source_type,
@@ -84,6 +89,7 @@ def _serialize_video(video: Video, job: Job | None, clip_count_total: int = 0) -
         "status": video.status,
         "clip_count": video.clip_count,
         "clip_count_ready": clip_count_total,
+        "cover_clip_id": cover_clip_id,
         "length_choice": video.length_choice,
         "style": video.style,
         "language": video.language,
@@ -91,6 +97,17 @@ def _serialize_video(video: Video, job: Job | None, clip_count_total: int = 0) -
         "created_at": video.created_at,
         "job": _serialize_job(job),
     }
+
+
+def _cover_clip_id(db: DBSession, video_id: str) -> str | None:
+    top_clip = db.exec(
+        select(Clip)
+        .where(Clip.video_id == video_id, Clip.thumb_path.is_not(None))  # type: ignore[union-attr]
+        .order_by(Clip.score.desc())
+    ).first()
+    if top_clip is not None:
+        return top_clip.id
+    return None
 
 
 def _serialize_clip(clip: Clip) -> dict[str, Any]:
@@ -217,7 +234,9 @@ def list_videos(
             clip_total = len(
                 list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
             )
-            items.append(_serialize_video(video, job, clip_total))
+            items.append(
+                _serialize_video(video, job, clip_total, _cover_clip_id(db, video.id))
+            )
     return {"videos": items}
 
 
@@ -237,7 +256,10 @@ def get_video(
         clip_total = len(
             list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
         )
-        return {"video": _serialize_video(video, job, clip_total), "job": _serialize_job(job)}
+        return {
+            "video": _serialize_video(video, job, clip_total, _cover_clip_id(db, video.id)),
+            "job": _serialize_job(job),
+        }
 
 
 @router.delete("/{video_id}")
@@ -271,6 +293,42 @@ def delete_video(
     except IngestError:
         pass
     return {"ok": True}
+
+
+@router.post("/{video_id}/cancel")
+def cancel_video(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        video = db.exec(
+            select(Video).where(Video.id == video_id, Video.user_id == current_user.id)
+        ).first()
+        if video is None:
+            raise not_found("Project was not found.")
+        job = _latest_process_job(db, video.id)
+        if job is None or job.status not in ("queued", "running"):
+            raise http_error(
+                400,
+                "cannot_cancel",
+                "Only waiting or running projects can be cancelled.",
+            )
+        job.status = "cancelled"
+        job.error = "Cancelled."
+        video.status = "failed"
+        db.add(job)
+        db.add(video)
+        db.commit()
+        db.refresh(video)
+        db.refresh(job)
+        clip_total = len(
+            list(db.exec(select(Clip.id).where(Clip.video_id == video.id)).all())
+        )
+        return {
+            "video": _serialize_video(video, job, clip_total, _cover_clip_id(db, video.id)),
+            "job": _serialize_job(job),
+        }
 
 
 @router.post("/{video_id}/retry")

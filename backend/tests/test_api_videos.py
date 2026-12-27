@@ -167,6 +167,22 @@ def test_videos_crud_retry_transcript_export_and_isolation(tmp_path: Path) -> No
 
         clips = alice.get(f"/api/videos/{vid}/clips").json()["clips"]
         assert [c["id"] for c in clips] == ["c1", "c2"]
+        assert alice.get("/api/videos").json()["videos"][0]["cover_clip_id"] == "c1"
+        assert alice.get(f"/api/videos/{vid}").json()["video"]["cover_clip_id"] == "c1"
+
+        # Cancel requires owner and flips queued/running job -> cancelled, video -> failed.
+        with DBSession(engine) as db:
+            jrow = db.exec(select(Job).where(Job.video_id == vid, Job.type == "process_video")).first()
+            assert jrow is not None
+            jrow.status = "running"
+            db.add(jrow)
+            db.commit()
+        assert bob.post(f"/api/videos/{vid}/cancel", headers=csrf).status_code == 404
+        cancelled = alice.post(f"/api/videos/{vid}/cancel", headers=csrf)
+        assert cancelled.status_code == 200
+        assert cancelled.json()["job"]["status"] == "cancelled"
+        assert cancelled.json()["video"]["status"] == "failed"
+        assert alice.post(f"/api/videos/{vid}/cancel", headers=csrf).status_code == 400
 
         # Export defaults to approved clips only and uses safe filenames.
         exp = alice.post(f"/api/videos/{vid}/export", json={}, headers=csrf)

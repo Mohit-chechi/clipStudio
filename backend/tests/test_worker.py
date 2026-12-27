@@ -433,6 +433,57 @@ def test_recover_interrupted_jobs_requeues_under_3_and_fails_at_3(tmp_path: Path
         engine.dispose()
 
 
+def test_cancelled_job_stops_without_becoming_failed(tmp_path: Path) -> None:
+    db_path = tmp_path / "app.db"
+    engine = create_db_engine(db_path)
+    try:
+        init_db(engine)
+        with DBSession(engine) as db:
+            user = User(username="cancel_user", password_hash="hashed")
+            db.add(user)
+            db.flush()
+            video = Video(
+                user_id=user.id,
+                source_type="upload",
+                title="Cancel me",
+                status="working",
+                rights_confirmed=True,
+            )
+            db.add(video)
+            db.flush()
+            job = Job(video_id=video.id, type="process_video", status="queued")
+            db.add(job)
+            db.commit()
+            video_id = video.id
+            job_id = job.id
+
+        from app.worker import _StageReporter
+
+        def _cancelling_handler(eng, active_job):
+            with DBSession(eng) as db:
+                j = db.get(Job, active_job.id)
+                v = db.get(Video, active_job.video_id)
+                assert j is not None and v is not None
+                j.status = "cancelled"
+                v.status = "failed"
+                db.add(j)
+                db.add(v)
+                db.commit()
+            reporter = _StageReporter(eng, active_job.id, active_job.video_id, None)
+            reporter.report("transcribe", 40)
+            raise AssertionError("Should have raised JobCancelled")
+
+        assert run_once(engine, handler=_cancelling_handler) is True
+
+        with DBSession(engine) as db:
+            final_job = db.get(Job, job_id)
+            final_video = db.get(Video, video_id)
+        assert final_job is not None and final_job.status == "cancelled"
+        assert final_video is not None and final_video.status == "failed"
+    finally:
+        engine.dispose()
+
+
 def test_youtube_download_moves_media_file_not_folder(tmp_path: Path) -> None:
     db_path = tmp_path / "app.db"
     videos_dir = tmp_path / "videos"

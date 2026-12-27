@@ -145,6 +145,52 @@ def test_clips_and_posts_crud_thumbnail_rerender_and_isolation(tmp_path: Path) -
         assert th.json()["clip"]["version"] == 2
         assert (clip_dir / "thumbnail.jpg").exists()
 
+        # Capture custom moment as frame_9.jpg (validates bounds, ownership, and cleans temp clip).
+        assert bob.post(f"/api/clips/{clip_id}/frame", json={"time": 1.0}, headers=csrf).status_code == 404
+        assert alice.post(f"/api/clips/{clip_id}/frame", json={"time": 99.0}, headers=csrf).status_code == 400
+
+        import subprocess
+
+        work_mp4 = videos_dir / vid_id / "work.mp4"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:d=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(work_mp4),
+            ],
+            check=True,
+            shell=False,
+        )
+        import shutil
+
+        import app.api.clips as clips_api
+
+        orig_renderer = clips_api.render_tracked_vertical
+        clips_api.render_tracked_vertical = lambda w, _s, _e, out, **_kw: shutil.copy2(w, out) and out
+        try:
+            cap_resp = alice.post(
+                f"/api/clips/{clip_id}/frame",
+                json={"time": 0.2},
+                headers=csrf,
+            )
+        finally:
+            clips_api.render_tracked_vertical = orig_renderer
+        assert cap_resp.status_code == 200
+        assert cap_resp.json()["frame"]["name"] == "frame_9.jpg"
+        assert (frames_dir / "frame_9.jpg").exists()
+        assert not (clip_dir / "frame_capture.tmp.mp4").exists()
+
         # Re-render job applies caption edits without mutating transcript.json and bumps version.
         queued = alice.post(f"/api/clips/{clip_id}/render", headers=csrf)
         assert queued.status_code == 202
