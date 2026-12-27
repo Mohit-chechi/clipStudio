@@ -23,7 +23,11 @@ _PROGRESS_PERCENT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 MAX_FILE_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB
 MAX_DURATION_SECONDS = 2 * 60 * 60  # 2 hours
 
-YOUTUBE_FORMAT = "bv*[height<=1080]+ba/b[height<=1080]"
+YOUTUBE_FORMAT = (
+    "bv*[height<=1080][ext=mp4][vcodec^=avc1][protocol^=http]+ba[ext=m4a][protocol^=http]/"
+    "bv*[height<=1080][ext=mp4][protocol^=http]+ba[ext=m4a][protocol^=http]/"
+    "bv*[height<=1080]+ba/b[height<=1080]"
+)
 WORK_VIDEO_FILTER = (
     "scale='if(gt(iw,ih),min(iw,1920),min(iw,1080))':"
     "'if(gt(iw,ih),min(ih,1080),min(ih,1920))':"

@@ -422,6 +422,14 @@ class _FakePopen:
         return self._returncode
 
 
+def test_youtube_format_prefers_direct_mp4_with_fallback() -> None:
+    assert YOUTUBE_FORMAT == (
+        "bv*[height<=1080][ext=mp4][vcodec^=avc1][protocol^=http]+ba[ext=m4a][protocol^=http]/"
+        "bv*[height<=1080][ext=mp4][protocol^=http]+ba[ext=m4a][protocol^=http]/"
+        "bv*[height<=1080]+ba/b[height<=1080]"
+    )
+
+
 def test_download_youtube_video_reports_progress_and_validates(tmp_path: Path) -> None:
     sample = _make_test_video(tmp_path / "sample.mp4", duration=2)
     videos_root = tmp_path / "videos"
