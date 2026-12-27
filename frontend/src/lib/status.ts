@@ -23,3 +23,17 @@ export function videoStatus(video: VideoInfo): { status: StatusKind; label: stri
 export function isBusy(video: VideoInfo): boolean {
   return video.status !== 'ready' && video.status !== 'failed'
 }
+
+const POST_STATUS_MAP: Record<string, { status: StatusKind; label: string }> = {
+  draft: { status: 'waiting', label: 'Not sent' },
+  uploading: { status: 'working', label: 'Uploading' },
+  scheduled: { status: 'ready', label: 'Scheduled' },
+  posted: { status: 'approved', label: 'Posted' },
+  private: { status: 'ready', label: 'Uploaded as private' },
+  failed: { status: 'failed', label: 'Failed' },
+  cancelled: { status: 'rejected', label: 'Cancelled' },
+}
+
+export function postStatus(status: string): { status: StatusKind; label: string } {
+  return POST_STATUS_MAP[status] ?? { status: 'waiting', label: 'Not sent' }
+}

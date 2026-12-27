@@ -39,14 +39,16 @@ Problems or choices for you: <or "none">
 
 ## Run & check commands
 
-> Note: Backend and frontend apps are created in Steps 1.2–1.9. Commands below will be updated as each step lands.
-
 - Tool check (Windows PowerShell):
   - `git --version`, `uv --version`, `uv python list --only-installed`, `node --version`, `npm --version`, `deno --version`, `ffmpeg -version`, `ffprobe -version`
-- Backend (starting in Steps 1.2–1.4, run inside `M:\clipstudio\backend`):
-  - Tests: `uv run pytest`
-  - Lint: `uv run ruff check`
-  - Dev server: `uv run uvicorn app.main:app --reload --port 8000`
-- Frontend (starting in Steps 1.5–1.9, run inside `M:\clipstudio\frontend`):
+- Backend (run inside `M:\clipstudio\backend`):
+  - Tests: `uv run pytest -q`
+  - Lint: `uv run ruff check .`
+  - Dev server: `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000`
+  - Worker: `uv run python -m app.worker`
+- Frontend (run inside `M:\clipstudio\frontend`):
   - Dev server: `npm run dev`
+  - Lint: `npm run lint`
   - Build: `npm run build`
+- Full app (single-server mode on `http://127.0.0.1:8000` after `npm run build`):
+  - `M:\clipstudio\start.ps1`

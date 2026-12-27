@@ -1,5 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { apiRequest, type ClipInfo, type JobInfo, type VideoInfo } from '@/api/client'
+import {
+  apiRequest,
+  type ClipInfo,
+  type JobInfo,
+  type PostInfo,
+  type VideoInfo,
+  type YouTubeAccountInfo,
+} from '@/api/client'
 import { isBusy } from '@/lib/status'
 
 /* Pages call these hooks. Pages never call fetch themselves. */
@@ -27,6 +34,151 @@ export function useClips(videoId: string, enabled = true) {
     queryKey: ['clips', videoId],
     queryFn: () => apiRequest<{ clips: ClipInfo[] }>(`/api/videos/${videoId}/clips`),
     enabled,
+  })
+}
+
+export interface TranscriptWord {
+  i: number
+  start: number
+  end: number
+  text: string
+  probability: number
+}
+
+export interface TranscriptSentence {
+  id: number
+  start: number
+  end: number
+  text: string
+  start_word_i: number
+  end_word_i: number
+}
+
+export function useTranscript(videoId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['transcript', videoId],
+    queryFn: () =>
+      apiRequest<{ words: TranscriptWord[]; sentences: TranscriptSentence[] }>(
+        `/api/videos/${videoId}/transcript`,
+      ),
+    enabled,
+  })
+}
+
+export function usePosts() {
+  return useQuery({
+    queryKey: ['posts'],
+    queryFn: () => apiRequest<{ posts: PostInfo[] }>('/api/posts'),
+    refetchInterval: (query) =>
+      query.state.data?.posts.some((p) => p.status === 'uploading') ? 2000 : false,
+  })
+}
+
+export function useYouTubeAccount() {
+  return useQuery({
+    queryKey: ['youtube-account'],
+    queryFn: () => apiRequest<YouTubeAccountInfo>('/api/youtube/account'),
+  })
+}
+
+export interface ClipFrameInfo {
+  name: string
+  url: string
+}
+
+export function useClipFrames(clipId: string) {
+  return useQuery({
+    queryKey: ['clip-frames', clipId],
+    queryFn: () => apiRequest<{ frames: ClipFrameInfo[] }>(`/api/clips/${clipId}/frames`),
+  })
+}
+
+export interface ThumbnailPayload {
+  frame_name: string
+  line1: string
+  line2: string
+  line1_color: string
+  line2_color: string
+  position: 'top' | 'middle' | 'bottom'
+}
+
+export function useGenerateThumbnail(videoId: string, clipId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: ThumbnailPayload) =>
+      apiRequest<{ clip: ClipInfo }>(`/api/clips/${clipId}/thumbnail`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clips', videoId] }),
+  })
+}
+
+export async function schedulePost(
+  clipId: string,
+  title: string,
+  description: string,
+  madeForKids: boolean,
+  localTime: string,
+) {
+  const made = await apiRequest<{ post: { id: string } }>('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify({
+      clip_id: clipId,
+      title: title.slice(0, 100),
+      description,
+      made_for_kids: madeForKids,
+      publish_at: localTime ? new Date(localTime).toISOString() : null,
+    }),
+  })
+  await apiRequest(`/api/posts/${made.post.id}/publish`, { method: 'POST' })
+}
+
+export function usePatchPost() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      postId,
+      changes,
+    }: {
+      postId: string
+      changes: { publish_at?: string; status?: 'draft' | 'cancelled' }
+    }) =>
+      apiRequest<{ post: PostInfo }>(`/api/posts/${postId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(changes),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['posts'] }),
+  })
+}
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (payload: { current_password: string; new_password: string }) =>
+      apiRequest<{ ok?: boolean; message?: string }>('/api/password', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+  })
+}
+
+export function useConnectYouTube() {
+  return useMutation({
+    mutationFn: () => apiRequest<{ auth_url: string }>('/api/youtube/connect'),
+  })
+}
+
+export function useDisconnectYouTube() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiRequest('/api/youtube/account', { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['youtube-account'] }),
+  })
+}
+
+export function useLogout() {
+  return useMutation({
+    mutationFn: () => apiRequest('/api/logout', { method: 'POST' }),
   })
 }
 
@@ -81,6 +233,29 @@ export function useRetryVideo(videoId: string) {
   return useMutation({
     mutationFn: () => apiRequest(`/api/videos/${videoId}/retry`, { method: 'POST' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['video', videoId] }),
+  })
+}
+
+export function useCancelVideo(videoId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiRequest(`/api/videos/${videoId}/cancel`, { method: 'POST' }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['video', videoId] })
+      void queryClient.invalidateQueries({ queryKey: ['videos'] })
+    },
+  })
+}
+
+export function useCaptureClipFrame(clipId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (time: number) =>
+      apiRequest<{ frame: ClipFrameInfo }>(`/api/clips/${clipId}/frame`, {
+        method: 'POST',
+        body: JSON.stringify({ time }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clip-frames', clipId] }),
   })
 }
 

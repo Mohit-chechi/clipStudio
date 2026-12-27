@@ -2,7 +2,7 @@
 
 ClipStudio turns an uploaded video or YouTube link into captioned `1080×1920` vertical clips with face tracking, **Clip potential** scoring, plain `.srt` subtitles, two-colour Pillow thumbnails, ZIP exports, private accounts (up to 4 users), and optional scheduled YouTube publishing.
 
-> **Status:** Complete backend (`162` passing tests, `ruff` clean, zero secrets tracked). The frontend is currently a temporary preview — a full UI redesign will follow next. Live Gemini/Ollama runs and live YouTube OAuth/uploads require filling in `M:\clipstudio\.env`.
+> **Status:** Full backend + **Aurora Glass** frontend complete (English & Hindi support, live end-to-end verified on both English and Hindi videos, lazy-loaded routes, zero secrets tracked). Live YouTube OAuth/scheduled uploads require adding `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `M:\clipstudio\.env`.
 
 ## Architecture
 

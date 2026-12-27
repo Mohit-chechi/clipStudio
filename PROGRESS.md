@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Ready-made patches **P01–P11 applied and verified** (`171 passed`, `ruff` clean, `npm run lint` 0 errors, `npm run build` passed) — **paused** before Part B (Hindi test) and Part C (`F1`–`F11`)
-- **Next step:** Run `BUILD_PLAN.md` Part B (verify `http://localhost:8000` login and test Hindi transcription/captions at `/dev`) before starting screen chunk `F1`
+- **Current step:** Build plan **Part A (`P01`–`P11`), Part B (Hindi test), Part C (`F1`–`F11`), and Part D (`B1`–`B5`)** implemented — running final verification and visual QA
+- **Next step:** Optional enhancements (`E1`–`E12`) or live YouTube Cloud setup / Tailscale sharing / college evaluation (`ratings.csv`)
 
 ## Done
 
@@ -111,6 +111,11 @@
     - `P09` `09-design-foundation-and-login.patch` (`cfd929f`) — `npm ci` (0 vulns), `npm run lint` (0 errors, 3 warnings), `npm run build` passed (bundle size warning expected until `F11`), `169 passed`, `ruff` clean.
     - `P10` `10-shared-data-helpers.patch` (`dbd663b`) — `npm run build` passed, `169 passed`, `ruff` clean.
     - `P11` `11-refresh-thumbnail-after-rerender.patch` (`e8c1945`) — `171 passed`, `ruff` clean.
+- **Part B (Hindi test), Part C (`F1`–`F11`), and Part D (`B1`–`B5`)**
+  - **Chunk `B3` & `yt-dlp` 403 retry:** Preferred direct HTTP H.264 MP4/M4A with fallbacks (`b208a5c`) and added 3-attempt transient `403`/timeout/`5xx` fallback retries (`9481265`). Verified live download of Sunil Shetty Hindi clip (`-zmDmoceh3o`, 330.8 s, `1920x1080`, `47.3 MB`).
+  - **Part B Hindi verification:** Processed *This Mindset Changed My Life | Sunil Shetty | Raj Shamani Clips* (`0eb6736e...`, `language='auto'`) end-to-end (`ready`, clip `"नौकरी एक जाल है"`, score `73.9`). User confirmed Hindi captions work well.
+  - **Part C screens (`F1`–`F11`):** Built `Home` (cover thumbnails, delete dialog), `NewProject` (`ChoiceGroup`, resumable drag/drop upload, language selector), `Project` (5-step `ProgressSteps` with Cancel dialog, `ClipCard` grid, `ExportBar`, J/K/A/R/E shortcuts, `ScheduleDialog`), `ClipEditor` (`CutTab`, `CaptionsTab`, `FramingTab`, `ThumbnailTab` with `"Use this moment"`, `DetailsTab`, `RemakeButton`, unsaved warning), `Schedule`, `Settings`, `Privacy`, removed `/dev` & `TestConsole.tsx`, and added lazy route code-splitting (`App.tsx`, `AppShell.tsx`).
+  - **Part D remaining (`B1`, `B2`, `B4`, `B5`):** Added `POST /api/videos/{id}/cancel` with cooperative `JobCancelled` stopping, `POST /api/clips/{id}/frame` saving `frame_9.jpg` from `work.mp4`, `cover_clip_id` on Home video payloads, and updated `PROGRESS.md`, `CLAUDE.md`, and `README.md`.
 
 ## Known problems / open notes
 

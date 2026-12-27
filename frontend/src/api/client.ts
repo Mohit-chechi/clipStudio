@@ -46,7 +46,7 @@ export async function apiRequest<T>(
   if (!res.ok) {
     // A session can expire while a page is open: go back to the sign-in page.
     const signInCall = path === '/api/login' || path === '/api/me'
-    if (res.status === 401 && !signInCall && window.location.pathname !== '/dev') {
+    if (res.status === 401 && !signInCall) {
       window.location.assign('/login')
     }
     let code = `http_${res.status}`
@@ -91,6 +91,7 @@ export interface VideoInfo {
   status: string
   clip_count: number
   clip_count_ready: number
+  cover_clip_id?: string | null
   length_choice: string
   style: string
   created_at: string
@@ -113,8 +114,17 @@ export interface ClipInfo {
   score: number
   style: string
   caption_position: string
+  caption_edits: Record<string, string>
   crop_mode: string
   crop_x: number
+  thumb_choice: string | null
+  thumb_text: {
+    line1?: string
+    line2?: string
+    line1_color?: string
+    line2_color?: string
+    position?: 'top' | 'middle' | 'bottom'
+  }
   decision: 'pending' | 'approved' | 'rejected'
   version: number
   has_file: boolean

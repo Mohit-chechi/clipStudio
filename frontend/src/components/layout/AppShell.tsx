@@ -1,7 +1,9 @@
+import { Suspense } from 'react'
 import { CalendarDays, House, Plus, Settings } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router'
 import { cn } from 'cn'
 import { Logo } from '@/components/brand/Logo'
+import { Skeleton } from '@/components/ui/skeleton'
 
 /** To add a page to the menu, add one line here. Do not build a second menu. */
 const NAV = [
@@ -38,7 +40,9 @@ export function AppShell() {
           <Logo />
         </div>
         <main className="mx-auto w-full max-w-(--ss-content-max) px-4 pt-6 pb-28 md:px-8 md:pb-10">
-          <Outlet />
+          <Suspense fallback={<Skeleton className="h-40 w-full rounded-card" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
 

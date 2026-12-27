@@ -1,17 +1,26 @@
+import { Suspense, lazy } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MotionConfig } from 'motion/react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell } from '@/components/layout/AppShell'
 import { RequireLogin } from '@/components/layout/RequireLogin'
-import { ClipEditor } from '@/pages/ClipEditor'
-import { Home } from '@/pages/Home'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Login } from '@/pages/Login'
-import { NewProject } from '@/pages/NewProject'
-import { Project } from '@/pages/Project'
-import { Schedule } from '@/pages/Schedule'
-import { Settings } from '@/pages/Settings'
-import { Styleguide } from '@/pages/Styleguide'
-import { TestConsole } from '@/pages/TestConsole'
+
+const Home = lazy(() => import('@/pages/Home').then((m) => ({ default: m.Home })))
+const NewProject = lazy(() =>
+  import('@/pages/NewProject').then((m) => ({ default: m.NewProject })),
+)
+const Project = lazy(() => import('@/pages/Project').then((m) => ({ default: m.Project })))
+const ClipEditor = lazy(() =>
+  import('@/pages/ClipEditor').then((m) => ({ default: m.ClipEditor })),
+)
+const Schedule = lazy(() => import('@/pages/Schedule').then((m) => ({ default: m.Schedule })))
+const Settings = lazy(() => import('@/pages/Settings').then((m) => ({ default: m.Settings })))
+const Privacy = lazy(() => import('@/pages/Privacy').then((m) => ({ default: m.Privacy })))
+const Styleguide = lazy(() =>
+  import('@/pages/Styleguide').then((m) => ({ default: m.Styleguide })),
+)
 
 const queryClient = new QueryClient()
 
@@ -22,8 +31,14 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<Login />} />
-            <Route path="/styleguide" element={<Styleguide />} />
-            <Route path="/dev" element={<TestConsole />} />
+            <Route
+              path="/styleguide"
+              element={
+                <Suspense fallback={<Skeleton className="m-6 h-40 rounded-card" />}>
+                  <Styleguide />
+                </Suspense>
+              }
+            />
             <Route element={<RequireLogin />}>
               <Route element={<AppShell />}>
                 <Route path="/" element={<Home />} />
@@ -32,6 +47,7 @@ export default function App() {
                 <Route path="/projects/:videoId/clips/:clipId" element={<ClipEditor />} />
                 <Route path="/schedule" element={<Schedule />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/privacy" element={<Privacy />} />
               </Route>
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
