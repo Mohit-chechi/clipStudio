@@ -12,6 +12,7 @@ const NewProject = lazy(() =>
   import('@/pages/NewProject').then((m) => ({ default: m.NewProject })),
 )
 const Project = lazy(() => import('@/pages/Project').then((m) => ({ default: m.Project })))
+const Library = lazy(() => import('@/pages/Library').then((m) => ({ default: m.Library })))
 const ClipEditor = lazy(() =>
   import('@/pages/ClipEditor').then((m) => ({ default: m.ClipEditor })),
 )
@@ -43,6 +44,7 @@ export default function App() {
               <Route element={<AppShell />}>
                 <Route path="/" element={<Home />} />
                 <Route path="/new" element={<NewProject />} />
+                <Route path="/library" element={<Library />} />
                 <Route path="/projects/:videoId" element={<Project />} />
                 <Route path="/projects/:videoId/clips/:clipId" element={<ClipEditor />} />
                 <Route path="/schedule" element={<Schedule />} />

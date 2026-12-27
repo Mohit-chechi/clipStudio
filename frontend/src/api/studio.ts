@@ -37,6 +37,17 @@ export function useClips(videoId: string, enabled = true) {
   })
 }
 
+export interface LibraryClipInfo extends ClipInfo {
+  project_title: string
+}
+
+export function useAllClips() {
+  return useQuery({
+    queryKey: ['all-clips'],
+    queryFn: () => apiRequest<{ clips: LibraryClipInfo[] }>('/api/clips'),
+  })
+}
+
 export interface TranscriptWord {
   i: number
   start: number

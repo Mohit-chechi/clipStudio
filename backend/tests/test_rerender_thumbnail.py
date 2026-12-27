@@ -55,6 +55,7 @@ def _deps(tmp_path: Path, frames_fn, thumb_calls: list) -> WorkerDeps:
         render_tracked_vertical=lambda _w, _s, _e, out, **_kw: _write(out),
         write_ass_captions=lambda _w, _s, _e, out, **_kw: _write(out),
         burn_in_captions=lambda _raw, _ass, out: _write(out),
+        normalize_loudness=lambda _src, out: _write(out),
         write_srt_captions=lambda _w, _s, _e, out: _write(out),
         select_best_frames=frames_fn,
         render_thumbnail=_thumb,

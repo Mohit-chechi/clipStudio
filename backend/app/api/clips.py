@@ -82,6 +82,26 @@ def get_owned_clip(engine: Engine, clip_id: str, user_id: str) -> tuple[Clip, Vi
     return row[0], row[1]
 
 
+@router.get("")
+def list_all_clips(
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, list[dict[str, Any]]]:
+    with DBSession(engine) as db:
+        rows = db.exec(
+            select(Clip, Video.title)
+            .join(Video, Clip.video_id == Video.id)
+            .where(Video.user_id == current_user.id)
+            .order_by(Clip.score.desc())
+        ).all()
+    clips_out: list[dict[str, Any]] = []
+    for clip, project_title in rows:
+        item = _serialize_clip(clip)
+        item["project_title"] = project_title
+        clips_out.append(item)
+    return {"clips": clips_out}
+
+
 @router.patch("/{clip_id}")
 def patch_clip(
     clip_id: str,

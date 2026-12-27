@@ -1,8 +1,9 @@
 import { Suspense } from 'react'
-import { CalendarDays, House, Plus, Settings } from 'lucide-react'
+import { CalendarDays, Film, House, Plus, Settings } from 'lucide-react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { cn } from 'cn'
 import { Logo } from '@/components/brand/Logo'
+import { CommandPalette } from '@/components/common/CommandPalette'
 import { ToastHost } from '@/components/common/Toast'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -10,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 const NAV = [
   { to: '/', label: 'Home', icon: House, end: true },
   { to: '/new', label: 'New', icon: Plus, end: false },
+  { to: '/library', label: 'Library', icon: Film, end: false },
   { to: '/schedule', label: 'Plan', icon: CalendarDays, end: false },
   { to: '/settings', label: 'Settings', icon: Settings, end: false },
 ]
@@ -66,7 +68,7 @@ export function AppShell() {
 
       <nav
         aria-label="Main"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-border bg-surface/95 backdrop-blur-xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-surface/95 backdrop-blur-xl md:hidden"
       >
         {NAV.map(({ to, label, icon: Icon, end }) => (
           <NavLink
@@ -87,6 +89,7 @@ export function AppShell() {
       </nav>
 
       <ToastHost />
+      <CommandPalette />
     </div>
   )
 }
