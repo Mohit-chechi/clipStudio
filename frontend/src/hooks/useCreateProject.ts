@@ -1,0 +1,139 @@
+import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { useNavigate } from 'react-router'
+import { apiRequest, uploadFileInChunks } from '@/api/client'
+
+export interface ProjectOptions {
+  title: string
+  clip_count: number
+  length_choice: 'short' | 'medium' | 'long'
+  style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
+  language: 'auto' | 'en' | 'hi'
+  mode: 'long' | 'short'
+  rights_confirmed: boolean
+}
+
+export interface SavedStartChoices {
+  clip_count: number
+  length_choice: ProjectOptions['length_choice']
+  style: ProjectOptions['style']
+  language: ProjectOptions['language']
+  mode: ProjectOptions['mode']
+}
+
+const CHOICES_KEY = 'clipstudio-start-choices-v2'
+
+export const DEFAULT_START_CHOICES: SavedStartChoices = {
+  clip_count: 5,
+  length_choice: 'medium',
+  style: 'bold_pop',
+  language: 'auto',
+  mode: 'long',
+}
+
+export function loadSavedChoices(): SavedStartChoices {
+  try {
+    const raw = localStorage.getItem(CHOICES_KEY)
+    if (!raw) return DEFAULT_START_CHOICES
+    const parsed = JSON.parse(raw) as Partial<SavedStartChoices>
+    return {
+      clip_count:
+        typeof parsed.clip_count === 'number' && parsed.clip_count >= 2 && parsed.clip_count <= 10
+          ? parsed.clip_count
+          : 5,
+      length_choice:
+        parsed.length_choice === 'short' ||
+        parsed.length_choice === 'medium' ||
+        parsed.length_choice === 'long'
+          ? parsed.length_choice
+          : 'medium',
+      style:
+        parsed.style === 'bold_pop' ||
+        parsed.style === 'boxed' ||
+        parsed.style === 'clean' ||
+        parsed.style === 'neon_lime' ||
+        parsed.style === 'minimal'
+          ? parsed.style
+          : 'bold_pop',
+      language:
+        parsed.language === 'auto' || parsed.language === 'en' || parsed.language === 'hi'
+          ? parsed.language
+          : 'auto',
+      mode: parsed.mode === 'short' || parsed.mode === 'long' ? parsed.mode : 'long',
+    }
+  } catch {
+    return DEFAULT_START_CHOICES
+  }
+}
+
+export function persistStartChoices(choices: SavedStartChoices): void {
+  try {
+    localStorage.setItem(CHOICES_KEY, JSON.stringify(choices))
+  } catch {
+    // localStorage may be unavailable; ignore safely
+  }
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
+export const LENGTH_OPTIONS: {
+  value: ProjectOptions['length_choice']
+  label: string
+  hint: string
+}[] = [
+  { value: 'short', label: 'Short', hint: '20–40 s' },
+  { value: 'medium', label: 'Medium', hint: '30–60 s' },
+  { value: 'long', label: 'Long', hint: '60–90 s' },
+]
+
+export const STYLE_OPTIONS: { value: ProjectOptions['style']; label: string }[] = [
+  { value: 'bold_pop', label: 'Bold Pop' },
+  { value: 'boxed', label: 'Boxed' },
+  { value: 'clean', label: 'Clean' },
+  { value: 'neon_lime', label: 'Neon Lime' },
+  { value: 'minimal', label: 'Minimal Box' },
+]
+
+export const MODE_OPTIONS: { value: ProjectOptions['mode']; label: string; hint: string }[] = [
+  { value: 'long', label: 'Cut clips from a long video', hint: '2 to 10 clips' },
+  { value: 'short', label: 'Polish one short video', hint: '90 seconds or less' },
+]
+
+export const LANGUAGE_OPTIONS: { value: ProjectOptions['language']; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'en', label: 'English' },
+  { value: 'hi', label: 'हिन्दी' },
+]
+
+export function useCreateProject(file: File | null, link: string, options: ProjectOptions) {
+  const navigate = useNavigate()
+  const [percent, setPercent] = useState(0)
+  const create = useMutation({
+    mutationFn: async () => {
+      if (file) {
+        setPercent(0)
+        const done = await uploadFileInChunks(file, { ...options, onProgress: setPercent })
+        return done.video_id
+      }
+      const made = await apiRequest<{ video: { id: string } }>('/api/videos', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...options,
+          title: options.title.trim() || undefined,
+          source_url: link.trim(),
+        }),
+      })
+      return made.video.id
+    },
+    onSuccess: (videoId) => void navigate(`/projects/${videoId}`),
+  })
+  return { create, percent }
+}

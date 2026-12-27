@@ -13,12 +13,15 @@ import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { Panel } from '@/components/common/Panel'
+import { showToast } from '@/components/common/Toast'
+import { ToggleRow } from '@/components/common/ToggleRow'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 interface DetailsTabProps {
   videoId: string
   clip: ClipInfo
+  section?: 'all' | 'look' | 'sound'
   onDirtyChange: (dirty: boolean) => void
 }
 
@@ -45,7 +48,14 @@ const POSITION_OPTIONS: { value: 'lower' | 'middle'; label: string }[] = [
   { value: 'middle', label: 'Middle' },
 ]
 
-export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
+export function DetailsTab({
+  videoId,
+  clip,
+  section = 'all',
+  onDirtyChange,
+}: DetailsTabProps) {
+  const showLook = section === 'all' || section === 'look'
+  const showSound = section === 'all' || section === 'sound'
   const save = useSaveClip(videoId)
   const audioAssets = useAudioAssets()
   const savedLooks = useSavedLooks()
@@ -147,6 +157,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
         onSuccess: () => {
           onDirtyChange(false)
           setSavedMsg(true)
+          showToast('Saved')
         },
       },
     )
@@ -154,6 +165,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
 
   return (
     <Panel className="flex flex-col gap-5">
+      {showLook ? (
       <div className="flex flex-col gap-3 rounded-control border border-border bg-elevated/40 p-4">
         <div className="flex flex-col gap-1">
           <h3 className="text-small font-medium text-ink">Saved looks</h3>
@@ -194,7 +206,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
           <p className="text-small text-ink-muted">No saved looks yet.</p>
         )}
 
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <Label htmlFor="saved-look-name">New look name</Label>
             <Input
@@ -233,8 +245,11 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
         {deleteLook.isError ? <ErrorBox message={deleteLook.error.message} /> : null}
         {appliedLookMsg ? <p className="text-small text-lime">{appliedLookMsg}</p> : null}
       </div>
+      ) : null}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        {showLook ? (
+          <>
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor="clip-headline">Headline</Label>
@@ -353,57 +368,46 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
         />
 
         <div className="flex flex-col gap-2">
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
-            <input
-              type="checkbox"
-              checked={progressBar}
-              onChange={(e) => {
-                setProgressBar(e.target.checked)
-                markDirty()
-              }}
-              className="size-5 shrink-0 accent-violet"
-            />
-            <span>Add progress bar at the bottom</span>
-          </label>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
-            <input
-              type="checkbox"
-              checked={punchIn}
-              onChange={(e) => {
-                setPunchIn(e.target.checked)
-                markDirty()
-              }}
-              className="size-5 shrink-0 accent-violet"
-            />
-            <span>Subtle opening zoom (1 to 2.5 s)</span>
-          </label>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
-            <input
-              type="checkbox"
-              checked={tighten}
-              onChange={(e) => {
-                setTighten(e.target.checked)
-                markDirty()
-              }}
-              className="size-5 shrink-0 accent-violet"
-            />
-            <span>Remove long pauses and “um”</span>
-          </label>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
-            <input
-              type="checkbox"
-              checked={evenLoudness}
-              onChange={(e) => {
-                setEvenLoudness(e.target.checked)
-                markDirty()
-              }}
-              className="size-5 shrink-0 accent-violet"
-            />
-            <span>Even loudness (recommended)</span>
-          </label>
+          <ToggleRow
+            label="Add progress bar at the bottom"
+            checked={progressBar}
+            onChange={(v) => {
+              setProgressBar(v)
+              markDirty()
+            }}
+          />
+          <ToggleRow
+            label="Subtle opening zoom (1 to 2.5 s)"
+            checked={punchIn}
+            onChange={(v) => {
+              setPunchIn(v)
+              markDirty()
+            }}
+          />
+          <ToggleRow
+            label="Remove long pauses and “um”"
+            checked={tighten}
+            onChange={(v) => {
+              setTighten(v)
+              markDirty()
+            }}
+          />
         </div>
+          </>
+        ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        {showSound ? (
+          <>
+            <ToggleRow
+              label="Even loudness (recommended)"
+              hint="Balances volume so every clip plays equally loud"
+              checked={evenLoudness}
+              onChange={(v) => {
+                setEvenLoudness(v)
+                markDirty()
+              }}
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <Label htmlFor="clip-sfx">Sound effect</Label>
             <select
@@ -454,6 +458,8 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
             ) : null}
           </div>
         </div>
+          </>
+        ) : null}
 
         {save.isError ? <ErrorBox message={save.error.message} /> : null}
         {savedMsg ? <p className="text-small text-lime">Details saved.</p> : null}

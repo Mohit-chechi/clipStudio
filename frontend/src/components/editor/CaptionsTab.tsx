@@ -13,6 +13,7 @@ import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { Panel } from '@/components/common/Panel'
+import { showToast } from '@/components/common/Toast'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -78,6 +79,7 @@ export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) 
         onSuccess: () => {
           onDirtyChange(false)
           setSavedMsg(true)
+          showToast('Saved')
         },
       },
     )

@@ -1,9 +1,6 @@
 import { useState, type DragEvent, type FormEvent } from 'react'
-import { useMutation } from '@tanstack/react-query'
 import { Film, Upload } from 'lucide-react'
-import { useNavigate } from 'react-router'
 import { cn } from 'cn'
-import { apiRequest, uploadFileInChunks } from '@/api/client'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
@@ -12,98 +9,39 @@ import { Panel } from '@/components/common/Panel'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
-
-interface ProjectOptions {
-  title: string
-  clip_count: number
-  length_choice: 'short' | 'medium' | 'long'
-  style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
-  language: 'auto' | 'en' | 'hi'
-  mode: 'long' | 'short'
-  rights_confirmed: boolean
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-  }
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
-}
-
-function useCreateProject(file: File | null, link: string, options: ProjectOptions) {
-  const navigate = useNavigate()
-  const [percent, setPercent] = useState(0)
-  const create = useMutation({
-    mutationFn: async () => {
-      if (file) {
-        setPercent(0)
-        const done = await uploadFileInChunks(file, { ...options, onProgress: setPercent })
-        return done.video_id
-      }
-      const made = await apiRequest<{ video: { id: string } }>('/api/videos', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...options,
-          title: options.title.trim() || undefined,
-          source_url: link.trim(),
-        }),
-      })
-      return made.video.id
-    },
-    onSuccess: (videoId) => void navigate(`/projects/${videoId}`),
-  })
-  return { create, percent }
-}
-
-const LENGTH_OPTIONS: { value: ProjectOptions['length_choice']; label: string; hint: string }[] = [
-  { value: 'short', label: 'Short', hint: '20–40 s' },
-  { value: 'medium', label: 'Medium', hint: '30–60 s' },
-  { value: 'long', label: 'Long', hint: '60–90 s' },
-]
-
-const STYLE_OPTIONS: { value: ProjectOptions['style']; label: string }[] = [
-  { value: 'bold_pop', label: 'Bold Pop' },
-  { value: 'boxed', label: 'Boxed' },
-  { value: 'clean', label: 'Clean' },
-  { value: 'neon_lime', label: 'Neon Lime' },
-  { value: 'minimal', label: 'Minimal Box' },
-]
-
-const MODE_OPTIONS: { value: ProjectOptions['mode']; label: string; hint: string }[] = [
-  { value: 'long', label: 'Cut clips from a long video', hint: '2 to 10 clips' },
-  { value: 'short', label: 'Polish one short video', hint: '90 seconds or less' },
-]
-
-const LANGUAGE_OPTIONS: { value: ProjectOptions['language']; label: string }[] = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'en', label: 'English' },
-  { value: 'hi', label: 'हिन्दी' },
-]
+import {
+  LANGUAGE_OPTIONS,
+  LENGTH_OPTIONS,
+  MODE_OPTIONS,
+  STYLE_OPTIONS,
+  formatFileSize,
+  loadSavedChoices,
+  persistStartChoices,
+  useCreateProject,
+  type SavedStartChoices,
+} from '@/hooks/useCreateProject'
 
 export function NewProject() {
   const [file, setFile] = useState<File | null>(null)
   const [link, setLink] = useState('')
   const [title, setTitle] = useState('')
-  const [clipCount, setClipCount] = useState(5)
-  const [lengthChoice, setLengthChoice] = useState<ProjectOptions['length_choice']>('medium')
-  const [style, setStyle] = useState<ProjectOptions['style']>('bold_pop')
-  const [language, setLanguage] = useState<ProjectOptions['language']>('auto')
-  const [mode, setMode] = useState<ProjectOptions['mode']>('long')
+  const [choices, setChoices] = useState<SavedStartChoices>(() => loadSavedChoices())
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
   const [dragging, setDragging] = useState(false)
 
   const { create, percent } = useCreateProject(file, link, {
     title,
-    clip_count: clipCount,
-    length_choice: lengthChoice,
-    style,
-    language,
-    mode,
+    ...choices,
     rights_confirmed: rightsConfirmed,
   })
+
+  function updateChoices(patch: Partial<SavedStartChoices>) {
+    setChoices((prev) => {
+      const next = { ...prev, ...patch }
+      persistStartChoices(next)
+      return next
+    })
+  }
 
   const canSubmit = (Boolean(file) || link.trim().length > 0) && rightsConfirmed && !create.isPending
 
@@ -135,9 +73,7 @@ export function NewProject() {
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-6">
         <Panel className="flex flex-col gap-4">
-          <h2 className="font-heading text-section font-semibold text-ink">
-            Choose a video
-          </h2>
+          <h2 className="font-heading text-section font-semibold text-ink">Choose a video</h2>
 
           {file ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-violet/50 bg-elevated p-4">
@@ -171,7 +107,7 @@ export function NewProject() {
                 'has-focus-visible:ring-3 has-focus-visible:ring-ring/50',
                 dragging
                   ? 'border-violet bg-violet/15 text-ink'
-                  : 'border-input bg-elevated/40 text-ink-muted hover:border-violet/70 hover:text-ink',
+                  : 'border-input bg-stage/60 text-ink-muted hover:border-violet/70 hover:text-ink',
               )}
             >
               <input
@@ -212,15 +148,13 @@ export function NewProject() {
         </Panel>
 
         <Panel className="flex flex-col gap-5">
-          <h2 className="font-heading text-section font-semibold text-ink">
-            Clip settings
-          </h2>
+          <h2 className="font-heading text-section font-semibold text-ink">Clip settings</h2>
 
           <ChoiceGroup
             label="What are you making?"
-            value={mode}
+            value={choices.mode}
             options={MODE_OPTIONS}
-            onChange={setMode}
+            onChange={(mode) => updateChoices({ mode })}
           />
 
           <div className="flex flex-col gap-2">
@@ -235,13 +169,13 @@ export function NewProject() {
             />
           </div>
 
-          {mode === 'long' ? (
+          {choices.mode === 'long' ? (
             <>
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <Label htmlFor="clip-count">Number of clips</Label>
                   <span className="font-heading text-section font-semibold text-ink tabular-nums">
-                    {clipCount}
+                    {choices.clip_count}
                   </span>
                 </div>
                 <input
@@ -250,9 +184,9 @@ export function NewProject() {
                   min={2}
                   max={10}
                   step={1}
-                  value={clipCount}
+                  value={choices.clip_count}
                   disabled={create.isPending}
-                  onChange={(e) => setClipCount(Number(e.target.value))}
+                  onChange={(e) => updateChoices({ clip_count: Number(e.target.value) })}
                   className="h-11 w-full cursor-pointer accent-violet focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                 />
                 <div className="flex justify-between text-small text-ink-muted tabular-nums">
@@ -263,25 +197,25 @@ export function NewProject() {
 
               <ChoiceGroup
                 label="Clip length"
-                value={lengthChoice}
+                value={choices.length_choice}
                 options={LENGTH_OPTIONS}
-                onChange={setLengthChoice}
+                onChange={(length_choice) => updateChoices({ length_choice })}
               />
             </>
           ) : null}
 
           <ChoiceGroup
             label="Caption style"
-            value={style}
+            value={choices.style}
             options={STYLE_OPTIONS}
-            onChange={setStyle}
+            onChange={(style) => updateChoices({ style })}
           />
 
           <ChoiceGroup
             label="Video language"
-            value={language}
+            value={choices.language}
             options={LANGUAGE_OPTIONS}
-            onChange={setLanguage}
+            onChange={(language) => updateChoices({ language })}
           />
         </Panel>
 
