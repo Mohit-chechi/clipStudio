@@ -3,10 +3,14 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ShieldCheck } from 'lucide-react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
+  useBrandKit,
   useChangePassword,
   useConnectYouTube,
+  useDeleteBrandLogo,
   useDisconnectYouTube,
   useLogout,
+  useUpdateBrandColor,
+  useUploadBrandLogo,
   useYouTubeAccount,
 } from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
@@ -40,6 +44,18 @@ export function Settings() {
   const connectYt = useConnectYouTube()
   const disconnectYt = useDisconnectYouTube()
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+
+  const brand = useBrandKit()
+  const saveBrandColor = useUpdateBrandColor()
+  const uploadLogo = useUploadBrandLogo()
+  const deleteLogo = useDeleteBrandLogo()
+  const [brandColorDraft, setBrandColorDraft] = useState('')
+  const [brandColorSynced, setBrandColorSynced] = useState(false)
+  const [logoVersion, setLogoVersion] = useState(1)
+  if (!brandColorSynced && brand.data) {
+    setBrandColorDraft(brand.data.brand_color)
+    setBrandColorSynced(true)
+  }
 
   const logout = useLogout()
 
@@ -173,6 +189,94 @@ export function Settings() {
         )}
         {connectYt.isError ? <ErrorBox message={connectYt.error.message} /> : null}
         {disconnectYt.isError ? <ErrorBox message={disconnectYt.error.message} /> : null}
+      </Panel>
+
+      <Panel className="flex flex-col gap-4">
+        <h2 className="font-heading text-section font-semibold text-ink">Brand kit</h2>
+        {brand.isPending ? (
+          <Skeleton className="h-20 w-full rounded-control" />
+        ) : brand.isError ? (
+          <ErrorBox message={brand.error.message} onRetry={() => void brand.refetch()} />
+        ) : (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-center gap-4">
+              {brand.data.has_logo ? (
+                <img
+                  key={logoVersion}
+                  src={`/api/brand/logo?v=${logoVersion}`}
+                  alt="Brand logo"
+                  className="size-16 rounded-control border border-border bg-black object-contain p-1"
+                />
+              ) : null}
+              <label className="inline-flex min-h-11 cursor-pointer items-center justify-center rounded-control border border-input bg-elevated/60 px-4 font-medium text-ink transition-colors hover:bg-elevated has-focus-visible:ring-3 has-focus-visible:ring-ring/50">
+                <input
+                  type="file"
+                  accept="image/png"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0]
+                    if (!picked) return
+                    uploadLogo.mutate(picked, {
+                      onSuccess: () => setLogoVersion((v) => v + 1),
+                    })
+                    e.target.value = ''
+                  }}
+                />
+                {uploadLogo.isPending ? 'Uploading logo' : 'Upload PNG logo'}
+              </label>
+              {brand.data.has_logo ? (
+                <ActionButton
+                  tone="danger"
+                  busy={deleteLogo.isPending}
+                  onClick={() => deleteLogo.mutate()}
+                >
+                  Remove logo
+                </ActionButton>
+              ) : null}
+            </div>
+            <p className="text-small text-ink-muted">
+              Optional PNG logo (max 2 MB) placed in the top-right corner of rendered clips.
+            </p>
+            {uploadLogo.isError ? <ErrorBox message={uploadLogo.error.message} /> : null}
+            {deleteLogo.isError ? <ErrorBox message={deleteLogo.error.message} /> : null}
+
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <Label htmlFor="brand-color">Caption highlight colour (optional, e.g. #FFD60A)</Label>
+                <Input
+                  id="brand-color"
+                  className="h-11"
+                  maxLength={7}
+                  placeholder="#FFD60A"
+                  value={brandColorDraft}
+                  onChange={(e) => setBrandColorDraft(e.target.value)}
+                />
+              </div>
+              <ActionButton
+                tone="secondary"
+                busy={saveBrandColor.isPending}
+                onClick={() => saveBrandColor.mutate(brandColorDraft.trim())}
+              >
+                Save colour
+              </ActionButton>
+              {brand.data.brand_color ? (
+                <ActionButton
+                  tone="secondary"
+                  busy={saveBrandColor.isPending}
+                  onClick={() =>
+                    saveBrandColor.mutate('', {
+                      onSuccess: () => setBrandColorDraft(''),
+                    })
+                  }
+                >
+                  Reset
+                </ActionButton>
+              ) : null}
+            </div>
+            {saveBrandColor.isError ? <ErrorBox message={saveBrandColor.error.message} /> : null}
+            {saveBrandColor.isSuccess ? <p className="text-small text-lime">Brand colour saved.</p> : null}
+          </div>
+        )}
       </Panel>
 
       <Panel className="flex flex-wrap items-center justify-between gap-4">

@@ -28,6 +28,37 @@ from app.pipeline.crop import (
 OUT_W = 1080
 OUT_H = 1920
 ASSETS_FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+ASSETS_SFX_DIR = Path(__file__).resolve().parents[2] / "assets" / "sfx"
+ASSETS_MUSIC_DIR = Path(__file__).resolve().parents[2] / "assets" / "music"
+_ALLOWED_AUDIO_EXTS = frozenset({".wav", ".mp3", ".m4a"})
+
+
+def list_audio_assets(folder: Path) -> list[str]:
+    """Return sorted safe audio filenames inside `folder` (`.wav`, `.mp3`, `.m4a`)."""
+    if not folder.exists() or not folder.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in _ALLOWED_AUDIO_EXTS
+    )
+
+
+def resolve_audio_asset(folder: Path, filename: str | None) -> Path | None:
+    """Safely resolve a filename inside `folder`; returns None for `none` or unsafe paths."""
+    if not filename or filename == "none":
+        return None
+    if "/" in filename or "\\" in filename or ".." in filename:
+        return None
+    root = folder.resolve()
+    candidate = (root / filename).resolve()
+    if (
+        not candidate.is_relative_to(root)
+        or not candidate.is_file()
+        or candidate.suffix.lower() not in _ALLOWED_AUDIO_EXTS
+    ):
+        return None
+    return candidate
 
 ColorLook = Literal["none", "bright", "warm", "mono"]
 
@@ -906,4 +937,168 @@ def burn_in_captions(
         if temp_fonts_dir is not None:
             temp_fonts_dir.cleanup()
 
+    return output_path
+
+
+def apply_brand_logo(
+    video_path: Path,
+    logo_path: Path,
+    output_path: Path,
+    *,
+    encoder: str | None = None,
+) -> Path:
+    """Overlay a user's PNG brand logo in the top-right corner (`E12`)."""
+    if not video_path.exists() or not video_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+    if not logo_path.exists() or not logo_path.is_file():
+        if video_path.resolve() != output_path.resolve():
+            shutil.copy2(video_path, output_path)
+        return output_path
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_path),
+        "-i",
+        str(logo_path),
+        "-filter_complex",
+        "[1:v]scale=160:-1[logo];[0:v][logo]overlay=W-w-40:40[v]",
+        "-map",
+        "[v]",
+        "-map",
+        "0:a:0?",
+        *video_encode_args(encoder),
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("logo_failed", "Could not add the brand logo to this clip.")
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError("ffmpeg_missing", "Video processing tool (ffmpeg) is not installed.") from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
+def _run_audio_filter(
+    video_path: Path,
+    extra_input_args: list[str],
+    filter_complex: str,
+    output_path: Path,
+    error_message: str,
+) -> Path:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_path),
+        *extra_input_args,
+        "-filter_complex",
+        filter_complex,
+        "-map",
+        "0:v:0",
+        "-map",
+        "[a]",
+        "-c:v",
+        "copy",
+        *audio_encode_args(),
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("audio_mix_failed", error_message)
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError("ffmpeg_missing", "Video processing tool (ffmpeg) is not installed.") from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
+def mix_audio_effects(
+    video_path: Path,
+    output_path: Path,
+    *,
+    sfx_path: Path | None = None,
+    music_path: Path | None = None,
+) -> Path:
+    """Mix optional opening SFX (`E7`) and ducked background music (`E9`) keeping video intact."""
+    if not video_path.exists() or not video_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+
+    active_sfx = sfx_path if sfx_path and sfx_path.is_file() else None
+    active_music = music_path if music_path and music_path.is_file() else None
+    if active_sfx is None and active_music is None:
+        if video_path.resolve() != output_path.resolve():
+            shutil.copy2(video_path, output_path)
+        return output_path
+
+    current = video_path
+    intermediate: Path | None = None
+    try:
+        if active_sfx is not None:
+            sfx_out = output_path.with_name(f"{output_path.stem}.sfx_step.mp4") if active_music else output_path
+            _run_audio_filter(
+                current,
+                ["-i", str(active_sfx)],
+                "[1:a]adelay=1000:all=1,volume=0.4[fx];[0:a][fx]amix=inputs=2:duration=first:normalize=0[a]",
+                sfx_out,
+                "Could not mix the sound effect into this clip.",
+            )
+            current = sfx_out
+            if active_music:
+                intermediate = sfx_out
+        if active_music is not None:
+            _run_audio_filter(
+                current,
+                ["-stream_loop", "-1", "-i", str(active_music)],
+                "[0:a]asplit=2[voice][key];[1:a]volume=0.20[bed];"
+                "[bed][key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[low];"
+                "[voice][low]amix=inputs=2:duration=first:normalize=0[a]",
+                output_path,
+                "Could not mix background music into this clip.",
+            )
+    finally:
+        if intermediate is not None:
+            intermediate.unlink(missing_ok=True)
     return output_path

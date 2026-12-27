@@ -16,12 +16,13 @@ from sqlalchemy import Engine, text
 from sqlmodel import Session as DBSession
 from sqlmodel import select
 
-from app.config import VIDEOS_DIR, SettingsError, settings
+from app.config import DATA_DIR, VIDEOS_DIR, SettingsError, settings
 from app.db import get_engine, init_db
-from app.models import Clip, Job, Post, Video, YouTubeAccount, utc_now_iso
+from app.models import Clip, Job, Post, User, Video, YouTubeAccount, utc_now_iso
 from app.pipeline.captions import (
     CaptionPosition,
     CaptionStyle,
+    hex_to_ass_color,
     wrap_headline,
     write_ass_captions,
     write_srt_captions,
@@ -36,11 +37,16 @@ from app.pipeline.ingest import (
     validate_media_info,
 )
 from app.pipeline.render import (
+    ASSETS_MUSIC_DIR,
+    ASSETS_SFX_DIR,
     ColorLook,
     RenderError,
+    apply_brand_logo,
     apply_raw_effects,
     burn_in_captions,
+    mix_audio_effects,
     render_tracked_vertical,
+    resolve_audio_asset,
 )
 from app.pipeline.select import ClipCandidate, load_clips, save_clips, select_clips
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
@@ -136,6 +142,8 @@ class WorkerDeps:
     load_clips: Callable[[Path], Any] = load_clips
     render_tracked_vertical: Callable[..., Any] = render_tracked_vertical
     apply_raw_effects: Callable[..., Any] = apply_raw_effects
+    apply_brand_logo: Callable[..., Any] = apply_brand_logo
+    mix_audio_effects: Callable[..., Any] = mix_audio_effects
     write_ass_captions: Callable[..., Any] = write_ass_captions
     burn_in_captions: Callable[..., Any] = burn_in_captions
     write_srt_captions: Callable[..., Any] = write_srt_captions
@@ -366,6 +374,9 @@ def process_video_job(
         default_style: CaptionStyle = video.style  # type: ignore[assignment]
         language = None if video.language == "auto" else video.language
         mode = video.mode or "long"
+        owner = db.get(User, video.user_id)
+        brand_color = owner.brand_color if owner is not None else ""
+        brand_logo_rel = owner.brand_logo_path if owner is not None else None
 
     video_dir = d.videos_dir / job.video_id
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -640,20 +651,33 @@ def process_video_job(
                 deps=d,
             )
             try:
+                ass_kwargs: dict[str, Any] = {
+                    "style": style,
+                    "caption_position": position,
+                    "headline": clip.headline,
+                }
+                brand_ass_color = hex_to_ass_color(brand_color)
+                if brand_ass_color:
+                    ass_kwargs["highlight_color"] = brand_ass_color
                 d.write_ass_captions(
                     eff_words,
                     eff_start,
                     eff_end,
                     ass_path,
-                    style=style,
-                    caption_position=position,
-                    headline=clip.headline,
+                    **ass_kwargs,
                 )
                 burn_kwargs: dict[str, Any] = {}
                 if progress_bar_on:
                     burn_kwargs["progress_bar"] = True
                     burn_kwargs["clip_duration"] = max(0.5, eff_end - eff_start)
                 d.burn_in_captions(fx_path, ass_path, final_mp4, **burn_kwargs)
+                _apply_post_render_brand_and_audio(
+                    final_mp4,
+                    brand_logo_rel=brand_logo_rel,
+                    sfx_name=clip.sfx,
+                    music_name=clip.music,
+                    deps=d,
+                )
                 d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)
             finally:
                 if fx_path != raw_path:
@@ -843,6 +867,37 @@ def _apply_clip_effects_and_timing(
     return raw_path, eff_words, eff_start, eff_end
 
 
+def _apply_post_render_brand_and_audio(
+    final_mp4: Path,
+    *,
+    brand_logo_rel: str | None,
+    sfx_name: str,
+    music_name: str,
+    deps: WorkerDeps,
+) -> None:
+    """Apply optional brand logo (`E12`) and SFX/music audio mix (`E7`/`E9`) in place."""
+    if brand_logo_rel:
+        brand_root = (DATA_DIR / "brand").resolve()
+        logo_path = (brand_root / brand_logo_rel).resolve()
+        if logo_path.is_relative_to(brand_root) and logo_path.is_file():
+            tmp_logo = final_mp4.with_name(f"{final_mp4.stem}.brand.mp4")
+            try:
+                deps.apply_brand_logo(final_mp4, logo_path, tmp_logo)
+                tmp_logo.replace(final_mp4)
+            finally:
+                tmp_logo.unlink(missing_ok=True)
+
+    sfx_path = resolve_audio_asset(ASSETS_SFX_DIR, sfx_name)
+    music_path = resolve_audio_asset(ASSETS_MUSIC_DIR, music_name)
+    if sfx_path is not None or music_path is not None:
+        tmp_audio = final_mp4.with_name(f"{final_mp4.stem}.audio.mp4")
+        try:
+            deps.mix_audio_effects(final_mp4, tmp_audio, sfx_path=sfx_path, music_path=music_path)
+            tmp_audio.replace(final_mp4)
+        finally:
+            tmp_audio.unlink(missing_ok=True)
+
+
 def render_clip_job(
     engine: Engine,
     job: Job,
@@ -870,7 +925,13 @@ def render_clip_job(
         punch_in = bool(clip.punch_in)
         tighten_on = bool(clip.tighten)
         progress_bar_on = bool(clip.progress_bar)
+        sfx_name = clip.sfx or "none"
+        music_name = clip.music or "none"
         raw_edits = clip.caption_edits
+        video = db.get(Video, job.video_id)
+        owner = db.get(User, video.user_id) if video is not None else None
+        brand_color = owner.brand_color if owner is not None else ""
+        brand_logo_rel = owner.brand_logo_path if owner is not None else None
 
     video_dir = d.videos_dir / job.video_id
     work_path = video_dir / "work.mp4"
@@ -903,14 +964,20 @@ def render_clip_job(
             deps=d,
         )
         reporter.report("render", 60)
+        ass_kwargs: dict[str, Any] = {
+            "style": style,
+            "caption_position": position,
+            "headline": headline,
+        }
+        brand_ass_color = hex_to_ass_color(brand_color)
+        if brand_ass_color:
+            ass_kwargs["highlight_color"] = brand_ass_color
         d.write_ass_captions(
             eff_words,
             eff_start,
             eff_end,
             ass_path,
-            style=style,
-            caption_position=position,
-            headline=headline,
+            **ass_kwargs,
         )
         burn_kwargs: dict[str, Any] = {}
         if progress_bar_on:
@@ -918,6 +985,13 @@ def render_clip_job(
             burn_kwargs["clip_duration"] = max(0.5, eff_end - eff_start)
         # burn_in_captions writes to clip.tmp.mp4 and replaces clip.mp4 only on success.
         d.burn_in_captions(fx_path, ass_path, final_mp4, **burn_kwargs)
+        _apply_post_render_brand_and_audio(
+            final_mp4,
+            brand_logo_rel=brand_logo_rel,
+            sfx_name=sfx_name,
+            music_name=music_name,
+            deps=d,
+        )
         d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)
         _refresh_thumbnail(engine, job.clip_id, fx_path, clip_dir, d)
     finally:

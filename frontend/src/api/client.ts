@@ -122,6 +122,8 @@ export interface ClipInfo {
   progress_bar?: boolean
   punch_in?: boolean
   tighten?: boolean
+  sfx?: string
+  music?: string
   thumb_choice: string | null
   thumb_text: {
     line1?: string

@@ -182,6 +182,58 @@ export function useLogout() {
   })
 }
 
+export function useAudioAssets() {
+  return useQuery({
+    queryKey: ['audio-assets'],
+    queryFn: () => apiRequest<{ sfx: string[]; music: string[] }>('/api/assets/audio'),
+  })
+}
+
+export interface BrandKitInfo {
+  brand_color: string
+  has_logo: boolean
+}
+
+export function useBrandKit() {
+  return useQuery({
+    queryKey: ['brand-kit'],
+    queryFn: () => apiRequest<BrandKitInfo>('/api/brand'),
+  })
+}
+
+export function useUpdateBrandColor() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (brand_color: string) =>
+      apiRequest<BrandKitInfo>('/api/brand', {
+        method: 'PATCH',
+        body: JSON.stringify({ brand_color }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['brand-kit'] }),
+  })
+}
+
+export function useUploadBrandLogo() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (file: File) =>
+      apiRequest<BrandKitInfo>('/api/brand/logo', {
+        method: 'POST',
+        body: file,
+        headers: { 'Content-Type': 'image/png' },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['brand-kit'] }),
+  })
+}
+
+export function useDeleteBrandLogo() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiRequest<BrandKitInfo>('/api/brand/logo', { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['brand-kit'] }),
+  })
+}
+
 export interface ClipChanges {
   start?: number
   end?: number
@@ -197,6 +249,8 @@ export interface ClipChanges {
   progress_bar?: boolean
   punch_in?: boolean
   tighten?: boolean
+  sfx?: string
+  music?: string
   decision?: 'pending' | 'approved' | 'rejected'
 }
 

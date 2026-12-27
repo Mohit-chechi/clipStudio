@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.auth import router as auth_router
+from app.api.brand import router as brand_router
 from app.api.clips import router as clips_router
 from app.api.jobs import router as jobs_router
 from app.api.posts import router as posts_router
@@ -29,6 +30,7 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="ClipStudio API", lifespan=_lifespan)
 app.include_router(auth_router)
+app.include_router(brand_router)
 app.include_router(uploads_router)
 app.include_router(videos_router)
 app.include_router(clips_router)

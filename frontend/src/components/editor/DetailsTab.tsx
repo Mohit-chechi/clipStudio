@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import type { ClipInfo } from '@/api/client'
-import { useSaveClip } from '@/api/studio'
+import { useAudioAssets, useSaveClip } from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
@@ -39,6 +39,7 @@ const POSITION_OPTIONS: { value: 'lower' | 'middle'; label: string }[] = [
 
 export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   const save = useSaveClip(videoId)
+  const audioAssets = useAudioAssets()
   const [headline, setHeadline] = useState(clip.headline)
   const [description, setDescription] = useState(clip.description)
   const [tag1, setTag1] = useState(clip.hashtags[0] ?? '')
@@ -54,6 +55,8 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   const [progressBar, setProgressBar] = useState(Boolean(clip.progress_bar))
   const [punchIn, setPunchIn] = useState(Boolean(clip.punch_in))
   const [tighten, setTighten] = useState(Boolean(clip.tighten))
+  const [sfx, setSfx] = useState(clip.sfx ?? 'none')
+  const [music, setMusic] = useState(clip.music ?? 'none')
   const [savedMsg, setSavedMsg] = useState(false)
 
   const tags = [tag1.trim(), tag2.trim(), tag3.trim()]
@@ -80,6 +83,8 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
           progress_bar: progressBar,
           punch_in: punchIn,
           tighten,
+          sfx,
+          music,
         },
       },
       {
@@ -248,6 +253,58 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
             />
             <span>Remove long pauses and “um”</span>
           </label>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="clip-sfx">Sound effect</Label>
+            <select
+              id="clip-sfx"
+              value={sfx}
+              onChange={(e) => {
+                setSfx(e.target.value)
+                markDirty()
+              }}
+              className="h-11 rounded-control border border-input bg-surface px-3 text-ink focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="none">None</option>
+              {(audioAssets.data?.sfx ?? []).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {(audioAssets.data?.sfx.length ?? 0) === 0 ? (
+              <p className="text-small text-ink-muted">
+                Add licensed .wav/.mp3 files to backend/assets/sfx to use sound effects.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="clip-music">Background music</Label>
+            <select
+              id="clip-music"
+              value={music}
+              onChange={(e) => {
+                setMusic(e.target.value)
+                markDirty()
+              }}
+              className="h-11 rounded-control border border-input bg-surface px-3 text-ink focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option value="none">None</option>
+              {(audioAssets.data?.music ?? []).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {(audioAssets.data?.music.length ?? 0) === 0 ? (
+              <p className="text-small text-ink-muted">
+                Add licensed .wav/.mp3 files to backend/assets/music to add music.
+              </p>
+            ) : null}
+          </div>
         </div>
 
         {save.isError ? <ErrorBox message={save.error.message} /> : null}

@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Build plan **Parts A (`P01`–`P11`), B (Hindi test), C (`F1`–`F11`), D (`B1`–`B5`), and E (`E1`–`E6`, `E8`, `E10`, `E11`)** complete
-- **Next step:** Optional user-supplied asset features (`E7` SFX, `E9` music, `E12` brand kit) and Part F (Google Cloud YouTube setup, Tailscale, `ratings.csv` evaluation, disk cleanup)
+- **Current step:** Build plan **Parts A–E** (`P01`–`P11`, Part B Hindi test, `F1`–`F11`, `B1`–`B5`, `E1`–`E12`) **complete**
+- **Next step:** Part F (user-side: drop optional licensed audio into `backend/assets/sfx` & `music`, Google Cloud YouTube setup, Tailscale, `ratings.csv` evaluation, disk cleanup, GitHub push)
 
 ## Done
 
@@ -118,7 +118,7 @@
   - **Part D remaining (`B1`, `B2`, `B4`, `B5`):** Added `POST /api/videos/{id}/cancel` with cooperative `JobCancelled` stopping, `POST /api/clips/{id}/frame` saving `frame_9.jpg` from `work.mp4`, `cover_clip_id` on Home video payloads, and updated `PROGRESS.md`, `CLAUDE.md`, and `README.md` (`624fb9e`, `59efc0f`).
 - **Part E new features (`E1`–`E6`, `E8`, `E10`, `E11`)**
   - Implemented `E1` Copy post text (`ClipCard.tsx`), `E2` Before/after `"Show original"` preview (`ClipEditor.tsx`), `E3` Colour looks (`none`/`bright`/`warm`/`mono`), `E4` Progress bar overlay, `E5` Extra caption styles (`neon_lime`, `minimal`), `E6` Punch-in opening zoom, `E8` `"Polish my short"` mode (`mode='short'`, `<=90s`, `min_words=5`, single clip, 3s trim min), `E10` Pause/filler tightening (`pipeline/tighten.py`), and `E11` Hinglish caption conversion (`POST /api/clips/{id}/romanize` with undo).
-  - Left `E7` (SFX), `E9` (background music), and `E12` (brand kit logo) unbundled because they require user-provided licensed media/brand assets.
+  - **Remaining Part E (`E7`, `E9`, `E12`):** Added `sfx` & `music` mixing (`mix_audio_effects()` with `adelay` + `sidechaincompress`), `GET /api/assets/audio`, `backend/assets/sfx/` & `music/` folders (empty — users add their own licensed files), and Brand Kit (`GET/PATCH /api/brand`, `POST/GET/DELETE /api/brand/logo`, top-right PNG logo overlay `apply_brand_logo()`, optional caption highlight color via `hex_to_ass_color()`, UI in `Settings.tsx` and `DetailsTab.tsx`).
 
 ## Known problems / open notes
 

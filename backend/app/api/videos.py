@@ -136,6 +136,8 @@ def _serialize_clip(clip: Clip) -> dict[str, Any]:
         "progress_bar": bool(clip.progress_bar),
         "punch_in": bool(clip.punch_in),
         "tighten": bool(clip.tighten),
+        "sfx": clip.sfx or "none",
+        "music": clip.music or "none",
         "thumb_choice": clip.thumb_choice,
         "thumb_text": _safe_json(clip.thumb_text, {}),
         "decision": clip.decision,

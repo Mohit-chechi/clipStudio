@@ -50,6 +50,8 @@ class PatchClipRequest(BaseModel):
     progress_bar: bool | None = None
     punch_in: bool | None = None
     tighten: bool | None = None
+    sfx: str | None = Field(default=None, max_length=64)
+    music: str | None = Field(default=None, max_length=64)
     decision: Literal["pending", "approved", "rejected"] | None = None
 
 
@@ -142,6 +144,14 @@ def patch_clip(
             clip.punch_in = payload.punch_in
         if payload.tighten is not None:
             clip.tighten = payload.tighten
+        if payload.sfx is not None:
+            if "/" in payload.sfx or "\\" in payload.sfx or ".." in payload.sfx:
+                raise http_error(400, "invalid_audio", "Selected sound effect name is invalid.")
+            clip.sfx = payload.sfx.strip() or "none"
+        if payload.music is not None:
+            if "/" in payload.music or "\\" in payload.music or ".." in payload.music:
+                raise http_error(400, "invalid_audio", "Selected music track name is invalid.")
+            clip.music = payload.music.strip() or "none"
         if payload.decision is not None:
             clip.decision = payload.decision
 

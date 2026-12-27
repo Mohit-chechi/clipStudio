@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import textwrap
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -236,6 +237,21 @@ def wrap_headline(
             last_line = word_cut
     kept.append(f"{last_line}...")
     return kept
+
+
+_HEX_COLOR_RE = re.compile(r"^#([0-9A-Fa-f]{6})$")
+
+
+def hex_to_ass_color(value: str | None) -> str | None:
+    """Convert `#RRGGBB` to ASS BGR `&H00BBGGRR&`, or None if invalid/blank."""
+    if not value:
+        return None
+    match = _HEX_COLOR_RE.fullmatch(value.strip())
+    if not match:
+        return None
+    raw = match.group(1)
+    r, g, b = raw[0:2], raw[2:4], raw[4:6]
+    return f"&H00{b.upper()}{g.upper()}{r.upper()}&"
 
 
 def build_ass_content(

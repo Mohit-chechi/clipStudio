@@ -22,6 +22,8 @@ class User(SQLModel, table=True):
     id: str = Field(default_factory=new_id, primary_key=True)
     username: str = Field(unique=True, index=True, max_length=64)
     password_hash: str
+    brand_color: str = Field(default="", max_length=16)
+    brand_logo_path: str | None = Field(default=None)
 
 
 class Session(SQLModel, table=True):
@@ -86,6 +88,8 @@ class Clip(SQLModel, table=True):
     progress_bar: bool = Field(default=False)
     punch_in: bool = Field(default=False)
     tighten: bool = Field(default=False)
+    sfx: str = Field(default="none", max_length=64)
+    music: str = Field(default="none", max_length=64)
     thumb_choice: str = Field(default="frame_1.jpg", max_length=64)
     thumb_text: str = Field(default="{}")  # JSON object for headline lines/colors/pos
     decision: str = Field(default="pending", max_length=16)  # pending|approved|rejected
