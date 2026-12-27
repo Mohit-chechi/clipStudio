@@ -1,8 +1,16 @@
 import { useState } from 'react'
 import { cn } from 'cn'
 import type { ClipInfo } from '@/api/client'
-import { useRomanizeClip, useSaveClip, useTranscript } from '@/api/studio'
+import {
+  useFixSpelling,
+  useReplaceWords,
+  useRomanizeClip,
+  useSaveClip,
+  useTranscript,
+  type SpellingSuggestion,
+} from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
+import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { Panel } from '@/components/common/Panel'
 import { Input } from '@/components/ui/input'
@@ -32,8 +40,16 @@ export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) 
   const transcript = useTranscript(videoId)
   const save = useSaveClip(videoId)
   const romanize = useRomanizeClip(videoId, clip.id)
+  const fixSpelling = useFixSpelling(clip.id)
+  const replaceWords = useReplaceWords(videoId)
   const [edits, setEdits] = useState<Record<string, string>>(clip.caption_edits ?? {})
   const [prevBeforeRomanize, setPrevBeforeRomanize] = useState<Record<string, string> | null>(null)
+  const [suggestions, setSuggestions] = useState<SpellingSuggestion[] | null>(null)
+  const [ticked, setTicked] = useState<Record<number, boolean>>({})
+  const [findText, setFindText] = useState('')
+  const [replaceText, setReplaceText] = useState('')
+  const [replaceScope, setReplaceScope] = useState<'clip' | 'project'>('clip')
+  const [previewResult, setPreviewResult] = useState<{ count: number; clips_affected: number } | null>(null)
   const [activeWordIndex, setActiveWordIndex] = useState<number | null>(null)
   const [draftWord, setDraftWord] = useState('')
   const [savedMsg, setSavedMsg] = useState(false)
@@ -75,6 +91,23 @@ export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) 
           Click any word to fix spelling. Original transcript timing stays unchanged.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
+          <ActionButton
+            tone="secondary"
+            busy={fixSpelling.isPending}
+            onClick={() => {
+              setSavedMsg(false)
+              fixSpelling.mutate(undefined, {
+                onSuccess: (data) => {
+                  setSuggestions(data.changes)
+                  const initial: Record<number, boolean> = {}
+                  for (const item of data.changes) initial[item.i] = true
+                  setTicked(initial)
+                },
+              })
+            }}
+          >
+            Fix spellings
+          </ActionButton>
           <ActionButton
             tone="secondary"
             busy={romanize.isPending}
@@ -119,6 +152,182 @@ export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) 
             <ErrorBox message={romanize.error.message} />
           </div>
         ) : null}
+        {fixSpelling.isError ? (
+          <div className="mt-3">
+            <ErrorBox message={fixSpelling.error.message} />
+          </div>
+        ) : null}
+        {suggestions !== null ? (
+          <div className="mt-4 flex flex-col gap-3 rounded-control border border-border bg-elevated/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-small font-medium text-ink">
+                {suggestions.length === 0
+                  ? 'No spelling fixes suggested.'
+                  : `Suggested spelling fixes (${suggestions.filter((s) => ticked[s.i]).length} selected)`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSuggestions(null)}
+                className="min-h-11 cursor-pointer rounded-control px-3 text-small text-ink-muted hover:text-ink"
+              >
+                Dismiss
+              </button>
+            </div>
+            {suggestions.length > 0 ? (
+              <>
+                <div className="flex flex-col gap-2">
+                  {suggestions.map((s) => (
+                    <label
+                      key={s.i}
+                      className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-surface/60 px-3 py-2 text-body text-ink"
+                    >
+                      <input
+                        type="checkbox"
+                        className="size-5 shrink-0 accent-violet"
+                        checked={Boolean(ticked[s.i])}
+                        onChange={(e) =>
+                          setTicked((prev) => ({ ...prev, [s.i]: e.target.checked }))
+                        }
+                      />
+                      <span className="text-coral line-through">{s.old}</span>
+                      <span className="text-ink-muted">→</span>
+                      <span className="font-medium text-lime">{s.new}</span>
+                    </label>
+                  ))}
+                </div>
+                <div>
+                  <ActionButton
+                    tone="secondary"
+                    busy={save.isPending}
+                    disabled={!suggestions.some((s) => ticked[s.i])}
+                    onClick={() => {
+                      const next = { ...edits }
+                      for (const s of suggestions) {
+                        if (ticked[s.i]) next[String(s.i)] = s.new
+                      }
+                      save.mutate(
+                        { clipId: clip.id, changes: { caption_edits: next } },
+                        {
+                          onSuccess: () => {
+                            setEdits(next)
+                            setSuggestions(null)
+                            onDirtyChange(false)
+                            setSavedMsg(true)
+                          },
+                        },
+                      )
+                    }}
+                  >
+                    Save selected fixes
+                  </ActionButton>
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-control border border-border bg-elevated/40 p-4">
+        <h3 className="text-small font-medium text-ink">Find and replace</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="replace-find">Find</Label>
+            <Input
+              id="replace-find"
+              className="h-11"
+              placeholder="chitkera"
+              value={findText}
+              onChange={(e) => {
+                setFindText(e.target.value)
+                setPreviewResult(null)
+              }}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="replace-with">Replace with</Label>
+            <Input
+              id="replace-with"
+              className="h-11"
+              placeholder="Chitkara"
+              value={replaceText}
+              onChange={(e) => {
+                setReplaceText(e.target.value)
+                setPreviewResult(null)
+              }}
+            />
+          </div>
+        </div>
+        <ChoiceGroup
+          label="Apply to"
+          value={replaceScope}
+          options={[
+            { value: 'clip', label: 'This clip' },
+            { value: 'project', label: 'All clips in project' },
+          ]}
+          onChange={(v) => {
+            setReplaceScope(v)
+            setPreviewResult(null)
+          }}
+        />
+        <div className="flex flex-wrap gap-2">
+          <ActionButton
+            tone="secondary"
+            busy={replaceWords.isPending}
+            disabled={!findText.trim()}
+            onClick={() => {
+              setSavedMsg(false)
+              replaceWords.mutate(
+                {
+                  find: findText.trim(),
+                  replace: replaceText.trim(),
+                  clip_id: replaceScope === 'clip' ? clip.id : null,
+                  preview: true,
+                },
+                {
+                  onSuccess: (res) =>
+                    setPreviewResult({ count: res.count, clips_affected: res.clips_affected }),
+                },
+              )
+            }}
+          >
+            Preview changes
+          </ActionButton>
+          {previewResult && previewResult.count > 0 ? (
+            <ActionButton
+              tone="secondary"
+              busy={replaceWords.isPending}
+              onClick={() => {
+                replaceWords.mutate(
+                  {
+                    find: findText.trim(),
+                    replace: replaceText.trim(),
+                    clip_id: replaceScope === 'clip' ? clip.id : null,
+                    preview: false,
+                  },
+                  {
+                    onSuccess: () => {
+                      setPreviewResult(null)
+                      setFindText('')
+                      setReplaceText('')
+                      onDirtyChange(false)
+                      setSavedMsg(true)
+                    },
+                  },
+                )
+              }}
+            >
+              Replace {previewResult.count} {previewResult.count === 1 ? 'word' : 'words'}
+            </ActionButton>
+          ) : null}
+        </div>
+        {previewResult ? (
+          <p className="text-small text-ink-muted">
+            {previewResult.count === 0
+              ? 'No matching words found.'
+              : `${previewResult.count} ${previewResult.count === 1 ? 'word' : 'words'} across ${previewResult.clips_affected} ${previewResult.clips_affected === 1 ? 'clip' : 'clips'} will change.`}
+          </p>
+        ) : null}
+        {replaceWords.isError ? <ErrorBox message={replaceWords.error.message} /> : null}
       </div>
 
       {transcript.isPending ? (

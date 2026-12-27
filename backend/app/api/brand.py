@@ -22,8 +22,52 @@ from app.pipeline.render import ASSETS_MUSIC_DIR, ASSETS_SFX_DIR, list_audio_ass
 router = APIRouter(prefix="/api", tags=["brand"])
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_CUSTOM_WORDS = 50
 _PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+class CustomWordsRequest(BaseModel):
+    custom_words: str = Field(default="", max_length=1000)
+
+
+@router.get("/words")
+def get_custom_words(
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    with DBSession(engine) as db:
+        user = db.get(User, current_user.id)
+        if user is None:
+            raise not_found("Account was not found.")
+        return {"custom_words": user.custom_words or ""}
+
+
+@router.patch("/words")
+def update_custom_words(
+    payload: CustomWordsRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    cleaned_items = [part.strip() for part in payload.custom_words.split(",") if part.strip()]
+    if len(cleaned_items) > MAX_CUSTOM_WORDS:
+        raise http_error(
+            400,
+            "too_many_words",
+            f"Keep your word list to {MAX_CUSTOM_WORDS} names or special words or fewer.",
+        )
+    value = ", ".join(cleaned_items)
+    if len(value) > 1000:
+        raise http_error(400, "words_too_long", "Your word list is too long.")
+    with DBSession(engine) as db:
+        user = db.get(User, current_user.id)
+        if user is None:
+            raise not_found("Account was not found.")
+        user.custom_words = value
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return {"custom_words": user.custom_words}
 
 
 def get_brand_dir() -> Path:

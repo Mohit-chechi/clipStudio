@@ -24,6 +24,7 @@ class User(SQLModel, table=True):
     password_hash: str
     brand_color: str = Field(default="", max_length=16)
     brand_logo_path: str | None = Field(default=None)
+    custom_words: str = Field(default="", max_length=1000)
 
 
 class Session(SQLModel, table=True):

@@ -340,6 +340,89 @@ def cancel_video(
         }
 
 
+class ReplaceWordsRequest(BaseModel):
+    find: str = Field(min_length=1, max_length=120)
+    replace: str = Field(default="", max_length=120)
+    clip_id: str | None = None
+    preview: bool = True
+
+
+@router.post("/{video_id}/replace-words")
+def replace_video_words(
+    video_id: str,
+    payload: ReplaceWordsRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    needle = payload.find.strip()
+    if not needle:
+        raise http_error(400, "empty_find", "Type the word you want to find.")
+    replacement = payload.replace.strip()
+
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+
+    all_words = load_transcript(transcript_path)
+    total_changes = 0
+    clips_affected = 0
+
+    with DBSession(engine) as db:
+        query = select(Clip).where(Clip.video_id == video.id)
+        if payload.clip_id:
+            query = query.where(Clip.id == payload.clip_id)
+        clip_rows = list(db.exec(query).all())
+        if payload.clip_id and not clip_rows:
+            raise not_found("Clip was not found.")
+
+        for clip in clip_rows:
+            try:
+                edits = json.loads(clip.caption_edits or "{}")
+            except json.JSONDecodeError:
+                edits = {}
+            if not isinstance(edits, dict):
+                edits = {}
+
+            changed_in_clip = 0
+            for word in all_words:
+                if word.start < clip.start or word.end > clip.end:
+                    continue
+                key = str(word.i)
+                current = str(edits[key]) if key in edits else word.text
+                if current.strip(" .,!?।\"'").lower() == needle.lower() or needle.lower() in current.lower():
+                    updated = re.sub(
+                        re.escape(needle),
+                        lambda _m: replacement,
+                        current,
+                        flags=re.IGNORECASE,
+                    ).strip()
+                    if updated and updated != current:
+                        changed_in_clip += 1
+                        if not payload.preview:
+                            if updated == word.text:
+                                edits.pop(key, None)
+                            else:
+                                edits[key] = updated
+
+            if changed_in_clip > 0:
+                total_changes += changed_in_clip
+                clips_affected += 1
+                if not payload.preview:
+                    clip.caption_edits = json.dumps(edits, ensure_ascii=False)
+                    db.add(clip)
+
+        if not payload.preview and total_changes > 0:
+            db.commit()
+
+    return {
+        "count": total_changes,
+        "clips_affected": clips_affected,
+        "applied": not payload.preview,
+    }
+
+
 @router.post("/{video_id}/retry")
 def retry_video(
     video_id: str,

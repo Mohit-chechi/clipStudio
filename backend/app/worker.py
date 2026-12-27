@@ -377,6 +377,7 @@ def process_video_job(
         owner = db.get(User, video.user_id)
         brand_color = owner.brand_color if owner is not None else ""
         brand_logo_rel = owner.brand_logo_path if owner is not None else None
+        custom_words = (owner.custom_words or "").strip() if owner is not None else ""
 
     video_dir = d.videos_dir / job.video_id
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -480,6 +481,8 @@ def process_video_job(
             transcribe_kwargs["language"] = language
         if mode == "short":
             transcribe_kwargs["min_words"] = 5
+        if custom_words:
+            transcribe_kwargs["hotwords"] = custom_words
         transcript = d.transcribe_video(
             video_dir,
             on_progress=lambda pct: reporter.report("transcribe", pct),

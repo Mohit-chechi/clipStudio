@@ -63,6 +63,7 @@ def init_db(engine: Engine | None = None) -> Engine:
 _NEW_COLUMNS = (
     ("users", "brand_color", "VARCHAR(16) NOT NULL DEFAULT ''"),
     ("users", "brand_logo_path", "VARCHAR"),
+    ("users", "custom_words", "VARCHAR(1000) NOT NULL DEFAULT ''"),
     ("videos", "language", "VARCHAR(8) NOT NULL DEFAULT 'en'"),
     ("videos", "mode", "VARCHAR(16) NOT NULL DEFAULT 'long'"),
     ("jobs", "post_id", "VARCHAR"),

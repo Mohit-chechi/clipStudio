@@ -139,6 +139,7 @@ def transcribe_audio(
     on_progress: Callable[[float], None] | None = None,
     model_factory: Callable[..., Any] | None = None,
     language: str | None = "en",
+    hotwords: str | None = None,
 ) -> tuple[list[Word], float]:
     """Stream-transcribe `audio_path` with word timings. `language=None` means auto-detect."""
     if not audio_path.exists() or not audio_path.is_file():
@@ -159,7 +160,9 @@ def transcribe_audio(
     duration = 0.0
 
     try:
-        options = {"word_timestamps": True, "vad_filter": True}
+        options: dict[str, Any] = {"word_timestamps": True, "vad_filter": True}
+        if hotwords and hotwords.strip():
+            options["hotwords"] = hotwords.strip()
         segments, info = model.transcribe(str(audio_path), language=language, **options)
         # Spoken Hindi is sometimes auto-detected as Urdu, which writes a different script.
         if language is None and getattr(info, "language", "") == "ur":
@@ -307,7 +310,9 @@ def transcribe_video(
     on_progress: Callable[[float], None] | None = None,
     model_factory: Callable[..., Any] | None = None,
     enforce_min_words: bool = True,
+    min_words: int = MIN_TRANSCRIPT_WORDS,
     language: str | None = "en",
+    hotwords: str | None = None,
 ) -> TranscriptResult:
     """Extract audio (if needed), transcribe, guard >=50 words, save JSON, build sentences."""
     t0 = time.perf_counter()
@@ -325,9 +330,10 @@ def transcribe_video(
         on_progress=on_progress,
         model_factory=model_factory,
         language=language,
+        hotwords=hotwords,
     )
     if enforce_min_words:
-        ensure_enough_speech(words)
+        ensure_enough_speech(words, min_words=min_words)
 
     transcript_path = save_transcript(video_dir, words)
     sentences = build_sentences(words)

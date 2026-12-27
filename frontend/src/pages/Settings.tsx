@@ -6,10 +6,12 @@ import {
   useBrandKit,
   useChangePassword,
   useConnectYouTube,
+  useCustomWords,
   useDeleteBrandLogo,
   useDisconnectYouTube,
   useLogout,
   useUpdateBrandColor,
+  useUpdateCustomWords,
   useUploadBrandLogo,
   useYouTubeAccount,
 } from '@/api/studio'
@@ -51,6 +53,18 @@ export function Settings() {
   const saveBrandColor = useUpdateBrandColor()
   const uploadLogo = useUploadBrandLogo()
   const deleteLogo = useDeleteBrandLogo()
+  const customWordsQuery = useCustomWords()
+  const saveCustomWords = useUpdateCustomWords()
+  const [wordsDraft, setWordsDraft] = useState('')
+  const [wordsSynced, setWordsSynced] = useState(false)
+  if (!wordsSynced && customWordsQuery.data) {
+    setWordsDraft(customWordsQuery.data.custom_words)
+    setWordsSynced(true)
+  }
+  const wordCount = wordsDraft
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean).length
   const [brandColorDraft, setBrandColorDraft] = useState('')
   const [brandColorSynced, setBrandColorSynced] = useState(false)
   const [logoVersion, setLogoVersion] = useState(1)
@@ -288,6 +302,56 @@ export function Settings() {
         )}
       </Panel>
 
+      <Panel className="flex flex-col gap-4">
+        <h2 className="font-heading text-section font-semibold text-ink">My words</h2>
+        {customWordsQuery.isPending ? (
+          <Skeleton className="h-16 w-full rounded-control" />
+        ) : customWordsQuery.isError ? (
+          <ErrorBox
+            message={customWordsQuery.error.message}
+            onRetry={() => void customWordsQuery.refetch()}
+          />
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="custom-words-input">Names and special words</Label>
+              <span className="text-small text-ink-muted tabular-nums">{wordCount}/50</span>
+            </div>
+            <textarea
+              id="custom-words-input"
+              rows={2}
+              maxLength={1000}
+              placeholder="Chitkara, Raj Shamani, DSA"
+              value={wordsDraft}
+              onChange={(e) => setWordsDraft(e.target.value)}
+              className="w-full rounded-control border border-input bg-transparent px-3 py-2.5 text-body leading-relaxed text-ink placeholder:text-ink-muted focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+            <p className="text-small text-ink-muted">
+              Separate with commas. Used for new videos and the “Fix spellings” button.
+            </p>
+            {saveCustomWords.isError ? (
+              <ErrorBox message={saveCustomWords.error.message} />
+            ) : null}
+            {saveCustomWords.isSuccess ? (
+              <p className="text-small text-lime">Word list saved.</p>
+            ) : null}
+            <div>
+              <ActionButton
+                tone="secondary"
+                busy={saveCustomWords.isPending}
+                onClick={() =>
+                  saveCustomWords.mutate(wordsDraft, {
+                    onSuccess: (data) => setWordsDraft(data.custom_words),
+                  })
+                }
+              >
+                Save my words
+              </ActionButton>
+            </div>
+          </div>
+        )}
+      </Panel>
+
       <Panel className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <ShieldCheck className="size-5 shrink-0 text-cyan" aria-hidden />
@@ -304,6 +368,56 @@ export function Settings() {
         >
           Read privacy info
         </Link>
+      </Panel>
+
+      <Panel className="flex flex-col gap-4">
+        <h2 className="font-heading text-section font-semibold text-ink">My words</h2>
+        {customWordsQuery.isPending ? (
+          <Skeleton className="h-16 w-full rounded-control" />
+        ) : customWordsQuery.isError ? (
+          <ErrorBox
+            message={customWordsQuery.error.message}
+            onRetry={() => void customWordsQuery.refetch()}
+          />
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="custom-words-input">Names and special words</Label>
+              <span className="text-small text-ink-muted tabular-nums">{wordCount}/50</span>
+            </div>
+            <textarea
+              id="custom-words-input"
+              rows={2}
+              maxLength={1000}
+              placeholder="Chitkara, Raj Shamani, DSA"
+              value={wordsDraft}
+              onChange={(e) => setWordsDraft(e.target.value)}
+              className="w-full rounded-control border border-input bg-transparent px-3 py-2.5 text-body leading-relaxed text-ink placeholder:text-ink-muted focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+            <p className="text-small text-ink-muted">
+              Separate with commas. Used for new videos and the “Fix spellings” button.
+            </p>
+            {saveCustomWords.isError ? (
+              <ErrorBox message={saveCustomWords.error.message} />
+            ) : null}
+            {saveCustomWords.isSuccess ? (
+              <p className="text-small text-lime">Word list saved.</p>
+            ) : null}
+            <div>
+              <ActionButton
+                tone="secondary"
+                busy={saveCustomWords.isPending}
+                onClick={() =>
+                  saveCustomWords.mutate(wordsDraft, {
+                    onSuccess: (data) => setWordsDraft(data.custom_words),
+                  })
+                }
+              >
+                Save my words
+              </ActionButton>
+            </div>
+          </div>
+        )}
       </Panel>
 
       <Panel className="flex flex-wrap items-center justify-between gap-4">

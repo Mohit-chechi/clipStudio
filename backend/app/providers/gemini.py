@@ -119,3 +119,46 @@ class GeminiClipProvider:
                 f"Expected {len(words)} converted words, got {len(parsed.words)}. No captions were changed.",
             )
         return [item.strip() or orig for item, orig in zip(parsed.words, words, strict=True)]
+
+    def fix_spelling(self, words: Sequence[str], *, custom_words: str = "") -> list[str]:
+        """Correct only spelling mistakes in `words`, keeping count, order, and language."""
+        if not words:
+            return []
+        api_key, model = self._resolve_credentials()
+        client = self._get_client(api_key)
+        numbered = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(words))
+        hint = (
+            f"\nNames and special words to spell correctly: {custom_words.strip()}\n"
+            if custom_words.strip()
+            else ""
+        )
+        prompt = (
+            "Correct only spelling mistakes. Keep the language, the word order and the "
+            "number of words. Do not translate. Keep punctuation intact. "
+            f"Return EXACTLY {len(words)} items in the exact same order."
+            f"{hint}\n\n{numbered}"
+        )
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_RomanizedWordList,
+            temperature=0.0,
+        )
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+        raw = getattr(response, "text", None) or ""
+        try:
+            parsed = _RomanizedWordList.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMProviderError(
+                "spelling_invalid",
+                "Could not check spellings right now. Please try again.",
+            ) from exc
+        if len(parsed.words) != len(words):
+            raise LLMProviderError(
+                "spelling_count_mismatch",
+                "The AI changed the number of words. Nothing was saved.",
+            )
+        return [item.strip() or orig for item, orig in zip(parsed.words, words, strict=True)]

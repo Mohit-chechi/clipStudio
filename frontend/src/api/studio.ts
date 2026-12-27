@@ -279,6 +279,64 @@ export function useDeleteSavedLook() {
   })
 }
 
+export interface SpellingSuggestion {
+  i: number
+  old: string
+  new: string
+}
+
+export function useFixSpelling(clipId: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ changes: SpellingSuggestion[] }>(`/api/clips/${clipId}/fix-spelling`, {
+        method: 'POST',
+      }),
+  })
+}
+
+export function useCustomWords() {
+  return useQuery({
+    queryKey: ['custom-words'],
+    queryFn: () => apiRequest<{ custom_words: string }>('/api/words'),
+  })
+}
+
+export function useUpdateCustomWords() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (custom_words: string) =>
+      apiRequest<{ custom_words: string }>('/api/words', {
+        method: 'PATCH',
+        body: JSON.stringify({ custom_words }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['custom-words'] }),
+  })
+}
+
+export function useReplaceWords(videoId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: {
+      find: string
+      replace: string
+      clip_id?: string | null
+      preview: boolean
+    }) =>
+      apiRequest<{ count: number; clips_affected: number; applied: boolean }>(
+        `/api/videos/${videoId}/replace-words`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      ),
+    onSuccess: (data) => {
+      if (data.applied) {
+        void queryClient.invalidateQueries({ queryKey: ['clips', videoId] })
+      }
+    },
+  })
+}
+
 export interface ClipChanges {
   start?: number
   end?: number

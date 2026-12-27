@@ -125,6 +125,7 @@
   - **Docs & evaluation template:** Created `ratings.csv` pre-filled with the 3 existing ready clips (2 English, 1 Hindi, blank ratings), updated `README.md` (removed stale `162 tests`, `/docs`, and `pending redesign` notes; added Part E, Saved looks, audio folders, and Hindi font credits), and restored stray blank-line diffs on `.gitkeep` files.
 - **V2 Milestone 0 (`V0.2`):** Added `playwright-core` devDependency, ignored `screen-checks/` in `.gitignore`, added `frontend/scripts/check-screens.mjs`, and captured 14 desktop/phone screenshots (`No problems found by the script.`). Visually flagged stale server (Brand kit/Saved looks loading), sidebar cutoff, Home thumbnail face crop, Project ExportBar/button hierarchy, and cramped phone Saved looks input.
 - **V2 Milestone 0 (`V0.5`):** Updated `start.ps1` to open `http://localhost:8000` instead of `/docs`.
+- **V2 Milestone 2 (`W1`–`W3`):** Added `safe_edits` + `POST /api/clips/{id}/fix-spelling` with tick-box review UI (`W1`), `users.custom_words` + DB backup (`app-20261227-040808.db`) + `GET/PATCH /api/words` + `hotwords` forwarding to Whisper & `fix-spelling` + **My words** panel in `Settings` (`W2`), and `POST /api/videos/{id}/replace-words` with preview/apply scope in `CaptionsTab` (`W3`). Also fixed `transcribe_video` to accept `min_words`.
 
 ## Known problems / open notes
 

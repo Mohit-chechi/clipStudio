@@ -25,6 +25,7 @@ from app.db import get_engine
 from app.models import Clip, Job, User, Video
 from app.pipeline.crop import CropMode
 from app.pipeline.render import RenderError, render_tracked_vertical
+from app.pipeline.text import safe_edits
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail
 from app.pipeline.transcribe import load_transcript
 from app.providers.gemini import GeminiClipProvider
@@ -218,6 +219,68 @@ def romanize_clip_captions(
         db.commit()
         db.refresh(db_clip)
         return {"clip": _serialize_clip(db_clip)}
+
+
+@router.post("/{clip_id}/fix-spelling")
+def fix_clip_spelling(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+
+    words = [
+        w
+        for w in load_transcript(transcript_path)
+        if w.start >= clip.start and w.end <= clip.end
+    ]
+    if not words:
+        raise http_error(400, "no_words", "No caption words were found in this clip.")
+
+    try:
+        existing_edits = json.loads(clip.caption_edits or "{}")
+    except json.JSONDecodeError:
+        existing_edits = {}
+    if not isinstance(existing_edits, dict):
+        existing_edits = {}
+
+    old_words = {
+        w.i: str(existing_edits[str(w.i)]) if str(w.i) in existing_edits else w.text
+        for w in words
+    }
+
+    with DBSession(engine) as db:
+        user = db.get(User, current_user.id)
+        custom_words = (user.custom_words or "").strip() if user is not None else ""
+
+    try:
+        suggested = GeminiClipProvider().fix_spelling(
+            list(old_words.values()),
+            custom_words=custom_words,
+        )
+    except LLMProviderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    except Exception as exc:
+        raise http_error(
+            400,
+            "spelling_failed",
+            "Could not check spellings right now. Please try again.",
+        ) from exc
+
+    try:
+        filtered = safe_edits(old_words, suggested)
+    except ValueError as exc:
+        raise http_error(400, "spelling_count_mismatch", str(exc)) from exc
+
+    changes = [
+        {"i": int(idx), "old": old_words[int(idx)], "new": new_val}
+        for idx, new_val in filtered.items()
+    ]
+    return {"changes": changes}
 
 
 @router.post("/{clip_id}/render", status_code=202)
