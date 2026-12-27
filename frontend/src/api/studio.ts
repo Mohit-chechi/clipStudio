@@ -244,6 +244,7 @@ export interface SavedLookPayload {
   tighten: boolean
   sfx: string
   music: string
+  even_loudness?: boolean
 }
 
 export interface SavedLookInfo extends SavedLookPayload {
@@ -354,6 +355,7 @@ export interface ClipChanges {
   tighten?: boolean
   sfx?: string
   music?: string
+  even_loudness?: boolean
   decision?: 'pending' | 'approved' | 'rejected'
 }
 

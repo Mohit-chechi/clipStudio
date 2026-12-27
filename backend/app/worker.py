@@ -45,6 +45,7 @@ from app.pipeline.render import (
     apply_raw_effects,
     burn_in_captions,
     mix_audio_effects,
+    normalize_loudness,
     render_tracked_vertical,
     resolve_audio_asset,
 )
@@ -144,6 +145,7 @@ class WorkerDeps:
     apply_raw_effects: Callable[..., Any] = apply_raw_effects
     apply_brand_logo: Callable[..., Any] = apply_brand_logo
     mix_audio_effects: Callable[..., Any] = mix_audio_effects
+    normalize_loudness: Callable[..., Any] = normalize_loudness
     write_ass_captions: Callable[..., Any] = write_ass_captions
     burn_in_captions: Callable[..., Any] = burn_in_captions
     write_srt_captions: Callable[..., Any] = write_srt_captions
@@ -679,6 +681,7 @@ def process_video_job(
                     brand_logo_rel=brand_logo_rel,
                     sfx_name=clip.sfx,
                     music_name=clip.music,
+                    even_loudness=bool(clip.even_loudness),
                     deps=d,
                 )
                 d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)
@@ -876,6 +879,7 @@ def _apply_post_render_brand_and_audio(
     brand_logo_rel: str | None,
     sfx_name: str,
     music_name: str,
+    even_loudness: bool = True,
     deps: WorkerDeps,
 ) -> None:
     """Apply optional brand logo (`E12`) and SFX/music audio mix (`E7`/`E9`) in place."""
@@ -899,6 +903,14 @@ def _apply_post_render_brand_and_audio(
             tmp_audio.replace(final_mp4)
         finally:
             tmp_audio.unlink(missing_ok=True)
+
+    if even_loudness:
+        tmp_norm = final_mp4.with_name(f"{final_mp4.stem}.norm.mp4")
+        try:
+            deps.normalize_loudness(final_mp4, tmp_norm)
+            tmp_norm.replace(final_mp4)
+        finally:
+            tmp_norm.unlink(missing_ok=True)
 
 
 def render_clip_job(
@@ -930,6 +942,7 @@ def render_clip_job(
         progress_bar_on = bool(clip.progress_bar)
         sfx_name = clip.sfx or "none"
         music_name = clip.music or "none"
+        even_loudness = bool(clip.even_loudness)
         raw_edits = clip.caption_edits
         video = db.get(Video, job.video_id)
         owner = db.get(User, video.user_id) if video is not None else None
@@ -993,6 +1006,7 @@ def render_clip_job(
             brand_logo_rel=brand_logo_rel,
             sfx_name=sfx_name,
             music_name=music_name,
+            even_loudness=even_loudness,
             deps=d,
         )
         d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)

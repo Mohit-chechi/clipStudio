@@ -138,6 +138,7 @@ def _serialize_clip(clip: Clip) -> dict[str, Any]:
         "tighten": bool(clip.tighten),
         "sfx": clip.sfx or "none",
         "music": clip.music or "none",
+        "even_loudness": bool(clip.even_loudness),
         "thumb_choice": clip.thumb_choice,
         "thumb_text": _safe_json(clip.thumb_text, {}),
         "decision": clip.decision,

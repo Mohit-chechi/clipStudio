@@ -126,6 +126,7 @@
 - **V2 Milestone 0 (`V0.2`):** Added `playwright-core` devDependency, ignored `screen-checks/` in `.gitignore`, added `frontend/scripts/check-screens.mjs`, and captured 14 desktop/phone screenshots (`No problems found by the script.`). Visually flagged stale server (Brand kit/Saved looks loading), sidebar cutoff, Home thumbnail face crop, Project ExportBar/button hierarchy, and cramped phone Saved looks input.
 - **V2 Milestone 0 (`V0.5`):** Updated `start.ps1` to open `http://localhost:8000` instead of `/docs`.
 - **V2 Milestone 2 (`W1`–`W3`):** Added `safe_edits` + `POST /api/clips/{id}/fix-spelling` with tick-box review UI (`W1`), `users.custom_words` + DB backup (`app-20261227-040808.db`) + `GET/PATCH /api/words` + `hotwords` forwarding to Whisper & `fix-spelling` + **My words** panel in `Settings` (`W2`), and `POST /api/videos/{id}/replace-words` with preview/apply scope in `CaptionsTab` (`W3`). Also fixed `transcribe_video` to accept `min_words`.
+- **V2 Milestone 4 (`L1`):** Added `even_loudness` (default `True`) on `Clip` & `SavedLook` + DB backup (`app-20261227-040922.db`), `normalize_loudness()` (`loudnorm=I=-14:TP=-1.5:LRA=11`, `-ar 48000`) wired after `mix_audio_effects` in both `process_video_job` and `render_clip_job`, toggle in `DetailsTab`, and real FFmpeg test (`test_loudness.py`).
 
 ## Known problems / open notes
 

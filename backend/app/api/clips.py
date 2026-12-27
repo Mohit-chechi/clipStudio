@@ -53,6 +53,7 @@ class PatchClipRequest(BaseModel):
     tighten: bool | None = None
     sfx: str | None = Field(default=None, max_length=64)
     music: str | None = Field(default=None, max_length=64)
+    even_loudness: bool | None = None
     decision: Literal["pending", "approved", "rejected"] | None = None
 
 
@@ -153,6 +154,8 @@ def patch_clip(
             if "/" in payload.music or "\\" in payload.music or ".." in payload.music:
                 raise http_error(400, "invalid_audio", "Selected music track name is invalid.")
             clip.music = payload.music.strip() or "none"
+        if payload.even_loudness is not None:
+            clip.even_loudness = payload.even_loudness
         if payload.decision is not None:
             clip.decision = payload.decision
 

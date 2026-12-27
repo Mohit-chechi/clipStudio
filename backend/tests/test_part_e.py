@@ -168,6 +168,7 @@ def test_short_mode_uses_low_word_limit_and_creates_one_clip(tmp_path: Path) -> 
             render_tracked_vertical=lambda _w, _s, _e, out, **_kw: out.write_bytes(b"raw") and out,
             write_ass_captions=lambda _w, _s, _e, out, **_kw: out.write_text("ass", encoding="utf-8") and out,
             burn_in_captions=lambda _i, _a, out, **_kw: out.write_bytes(b"mp4") and out,
+            normalize_loudness=lambda _src, out: out.write_bytes(b"norm") and out,
             write_srt_captions=lambda _w, _s, _e, out: out.write_text("srt", encoding="utf-8") and out,
             select_best_frames=_fake_frames,
             render_thumbnail=lambda _f, out, **_kw: out.write_bytes(b"thumb") and out,

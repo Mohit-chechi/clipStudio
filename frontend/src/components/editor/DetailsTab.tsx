@@ -70,6 +70,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   const [tighten, setTighten] = useState(Boolean(clip.tighten))
   const [sfx, setSfx] = useState(clip.sfx ?? 'none')
   const [music, setMusic] = useState(clip.music ?? 'none')
+  const [evenLoudness, setEvenLoudness] = useState(clip.even_loudness ?? true)
   const [savedMsg, setSavedMsg] = useState(false)
 
   const tags = [tag1.trim(), tag2.trim(), tag3.trim()]
@@ -90,6 +91,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
     setTighten(look.tighten)
     setSfx(look.sfx || 'none')
     setMusic(look.music || 'none')
+    setEvenLoudness(look.even_loudness ?? true)
     setSavedMsg(false)
     setAppliedLookMsg(`Applied "${look.name}". Save details and apply changes to update the video.`)
     onDirtyChange(true)
@@ -109,6 +111,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
         tighten,
         sfx,
         music,
+        even_loudness: evenLoudness,
       },
       {
         onSuccess: (data) => {
@@ -137,6 +140,7 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
           tighten,
           sfx,
           music,
+          even_loudness: evenLoudness,
         },
       },
       {
@@ -384,6 +388,18 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
               className="size-5 shrink-0 accent-violet"
             />
             <span>Remove long pauses and “um”</span>
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
+            <input
+              type="checkbox"
+              checked={evenLoudness}
+              onChange={(e) => {
+                setEvenLoudness(e.target.checked)
+                markDirty()
+              }}
+              className="size-5 shrink-0 accent-violet"
+            />
+            <span>Even loudness (recommended)</span>
           </label>
         </div>
 

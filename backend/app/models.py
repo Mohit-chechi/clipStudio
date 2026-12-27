@@ -91,6 +91,7 @@ class Clip(SQLModel, table=True):
     tighten: bool = Field(default=False)
     sfx: str = Field(default="none", max_length=64)
     music: str = Field(default="none", max_length=64)
+    even_loudness: bool = Field(default=True)
     thumb_choice: str = Field(default="frame_1.jpg", max_length=64)
     thumb_text: str = Field(default="{}")  # JSON object for headline lines/colors/pos
     decision: str = Field(default="pending", max_length=16)  # pending|approved|rejected
@@ -165,4 +166,5 @@ class SavedLook(SQLModel, table=True):
     tighten: bool = Field(default=False)
     sfx: str = Field(default="none", max_length=64)
     music: str = Field(default="none", max_length=64)
+    even_loudness: bool = Field(default=True)
     created_at: str = Field(default_factory=utc_now_iso)

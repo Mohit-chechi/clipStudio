@@ -1102,3 +1102,63 @@ def mix_audio_effects(
         if intermediate is not None:
             intermediate.unlink(missing_ok=True)
     return output_path
+
+
+def normalize_loudness(
+    video_path: Path,
+    output_path: Path,
+    *,
+    target_i: float = -14.0,
+    true_peak: float = -1.5,
+    lra: float = 11.0,
+) -> Path:
+    """Normalize audio loudness (`L1`) after any music mix, keeping the video stream untouched."""
+    if not video_path.exists() or not video_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_path),
+        "-af",
+        f"loudnorm=I={target_i}:TP={true_peak}:LRA={lra}",
+        "-ar",
+        "48000",
+        "-c:v",
+        "copy",
+        *audio_encode_args(),
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError(
+                "loudnorm_failed",
+                "Could not even out the loudness for this clip.",
+            )
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError(
+            "ffmpeg_missing",
+            "Video processing tool (ffmpeg) is not installed.",
+        ) from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path

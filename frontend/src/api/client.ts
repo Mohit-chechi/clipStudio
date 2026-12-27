@@ -124,6 +124,7 @@ export interface ClipInfo {
   tighten?: boolean
   sfx?: string
   music?: string
+  even_loudness?: boolean
   thumb_choice: string | null
   thumb_text: {
     line1?: string
