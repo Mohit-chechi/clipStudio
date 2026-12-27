@@ -123,6 +123,7 @@
   - **YouTube OAuth cancel redirect (`F9` follow-up):** `GET /api/youtube/callback?error=...` now redirects to `/settings?youtube=cancelled`, and `Settings.tsx` displays a cancellation notice (`test_api_youtube.py` updated).
   - **Saved looks (`BUILD_PLAN.md` "Later, maybe"):** Added `SavedLook` table (`saved_looks`, migrated `data/app.db` after backup `app-20261227-021024.db`), `backend/app/api/looks.py` (`GET/POST /api/looks`, `DELETE /api/looks/{look_id}`, owner-only, max 20/user), ownership test updates, `backend/tests/test_looks.py`, frontend hooks in `api/studio.ts`, and one-click apply/save/delete UI inside `DetailsTab.tsx`.
   - **Docs & evaluation template:** Created `ratings.csv` pre-filled with the 3 existing ready clips (2 English, 1 Hindi, blank ratings), updated `README.md` (removed stale `162 tests`, `/docs`, and `pending redesign` notes; added Part E, Saved looks, audio folders, and Hindi font credits), and restored stray blank-line diffs on `.gitkeep` files.
+- **V2 Milestone 0 (`V0.2`):** Added `playwright-core` devDependency, ignored `screen-checks/` in `.gitignore`, added `frontend/scripts/check-screens.mjs`, and captured 14 desktop/phone screenshots (`No problems found by the script.`). Visually flagged stale server (Brand kit/Saved looks loading), sidebar cutoff, Home thumbnail face crop, Project ExportBar/button hierarchy, and cramped phone Saved looks input.
 
 ## Known problems / open notes
 
