@@ -96,6 +96,13 @@ def test_youtube_oauth_connect_state_encrypt_account_and_disconnect(
         # State was consumed on bad attempt so replay also fails!
         assert alice.get(f"/api/youtube/callback?code=abc&state={state}").status_code == 400
 
+        # User cancelling on Google redirects smoothly back to Settings.
+        cancelled = alice.get(
+            "/api/youtube/callback?error=access_denied", follow_redirects=False
+        )
+        assert cancelled.status_code == 302
+        assert cancelled.headers["location"] == "/settings?youtube=cancelled"
+
         # Fresh state -> callback succeeds, stores ENCRYPTED tokens, never leaks them.
         state2 = alice.get("/api/youtube/connect").json()["state"]
         cb = alice.get(

@@ -33,7 +33,9 @@ export function Settings() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
-  const justConnected = searchParams.get('youtube') === 'connected'
+  const ytStatus = searchParams.get('youtube')
+  const justConnected = ytStatus === 'connected'
+  const justCancelled = ytStatus === 'cancelled'
 
   const changePassword = useChangePassword()
   const [currentPassword, setCurrentPassword] = useState('')
@@ -107,6 +109,13 @@ export function Settings() {
       {justConnected ? (
         <Panel className="border-lime/50 bg-lime/10">
           <p className="font-medium text-lime">YouTube is connected.</p>
+        </Panel>
+      ) : null}
+      {justCancelled ? (
+        <Panel className="border-coral/40 bg-coral/10">
+          <p className="font-medium text-coral">
+            YouTube connection was cancelled. Nothing was changed.
+          </p>
         </Panel>
       ) : null}
 

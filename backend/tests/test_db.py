@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session as DBSession
 
 from app.db import BUSY_TIMEOUT_MS, create_db_engine, init_db
-from app.models import Clip, Job, Post, Upload, User, Video, YouTubeAccount
+from app.models import Clip, Job, Post, SavedLook, Upload, User, Video, YouTubeAccount
 from app.models import Session as AuthSession
 
 EXPECTED_TABLES = {
@@ -20,6 +20,7 @@ EXPECTED_TABLES = {
     "clips",
     "youtube_accounts",
     "posts",
+    "saved_looks",
 }
 
 
@@ -81,6 +82,7 @@ def test_foreign_keys_enforce_integrity_and_cascade_delete(tmp_path: Path) -> No
             db.add(Job(video_id=video.id, clip_id=clip.id, type="render_clip"))
             db.add(YouTubeAccount(user_id=user.id, channel_name="Alice Channel"))
             db.add(Post(clip_id=clip.id, user_id=user.id, title="Short #1"))
+            db.add(SavedLook(user_id=user.id, name="Warm Look"))
             db.commit()
             user_id = user.id
 

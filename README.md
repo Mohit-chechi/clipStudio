@@ -2,7 +2,7 @@
 
 ClipStudio turns an uploaded video or YouTube link into captioned `1080×1920` vertical clips with face tracking, **Clip potential** scoring, plain `.srt` subtitles, two-colour Pillow thumbnails, ZIP exports, private accounts (up to 4 users), and optional scheduled YouTube publishing.
 
-> **Status:** Full backend + **Aurora Glass** frontend complete (English & Hindi support, live end-to-end verified on both English and Hindi videos, lazy-loaded routes, zero secrets tracked). Live YouTube OAuth/scheduled uploads require adding `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `M:\clipstudio\.env`.
+> **Status:** Full backend + **Aurora Glass** frontend complete (Parts A–E plus Saved looks and OAuth cancel redirect). Live end-to-end runs verified on both English and Hindi videos. Remaining manual steps: optional licensed audio files in `backend/assets/`, optional Google Cloud YouTube OAuth keys in `M:\clipstudio\.env`, `ratings.csv` evaluation, and optional Tailscale sharing.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ flowchart LR
 ```powershell
 M:\clipstudio\start.ps1
 ```
-Opens `http://127.0.0.1:8000/docs` so you can test every endpoint interactively.
+Open `http://localhost:8000` (use `localhost`, not `127.0.0.1`, if connecting YouTube OAuth). Build the frontend first (`cd frontend && npm run build`) whenever frontend files change.
 
 **Option 2 — Manual terminals (refresh `PATH` if PowerShell was opened before tool installs):**
 ```powershell
@@ -68,12 +68,19 @@ uv run python -m app.cli run "<video-path-or-youtube-link>" --count 5 --length m
 
 ```powershell
 cd M:\clipstudio\backend
-uv run pytest -q                                  # Run full test suite (162 tests)
+uv run pytest -q                                  # Run full backend test suite
 uv run ruff check .                               # Lint check
 uv run python -m app.cli cleanup-sources --days 7 # Delete old source.* files (keeps clips)
 uv run python -m app.cli cleanup-sources --dry-run
 uv run python -m app.cli backup-db                # WAL-safe online backup to data/backups/
 ```
+
+## Optional Audio & Brand Assets
+
+- **Sound effects:** Drop your own licensed `.wav`, `.mp3`, or `.m4a` files into `M:\clipstudio\backend\assets\sfx\`. They appear in **Clip Editor → Details → Sound effect**.
+- **Background music:** Drop your own licensed `.wav`, `.mp3`, or `.m4a` files into `M:\clipstudio\backend\assets\music\`. Music ducks automatically while someone speaks.
+- **Brand kit:** Upload an optional PNG logo (≤2 MB) and caption highlight colour in **Settings → Brand kit**.
+- **Saved looks:** Save and reuse caption style, position, colour look, progress bar, opening zoom, pause cut, and audio choices in one click under **Clip Editor → Details → Saved looks**.
 
 ## Sharing with 2–3 Friends (Tailscale)
 
@@ -85,8 +92,9 @@ Invite up to 3 friends on your Tailscale network. ClipStudio detects `X-Forwarde
 
 ## Limits & Security
 
-- Max source video: **4 GB**, **2 hours**, up to **1080p** (requires both video & audio streams; minimum 50 spoken words).
-- Clips: **2 to 10** per video, **20 to 90 seconds** each.
+- Max source video: **4 GB**, **2 hours**, up to **1080p** (requires both video & audio streams; minimum 50 spoken words in long mode, or 5 words and ≤90 seconds in short mode).
+- Clips: **2 to 10** per video, **20 to 90 seconds** each (short mode outputs 1 clip from 0 to end, 3–90 s trim).
+- Languages & editing: English, Hindi (`auto`/`en`/`hi`), Hinglish conversion, 5 caption styles (`bold_pop`, `boxed`, `clean`, `neon_lime`, `minimal`), colour looks (`none`/`bright`/`warm`/`mono`), progress bar, opening punch-in zoom, pause/filler tightening, SFX & ducked music, brand kit, and saved looks.
 - Security: Argon2id password hashes (`argon2-cffi`), SHA-256-hashed session tokens in `HttpOnly`/`SameSite=Lax` cookies (`Secure` on HTTPS), mandatory `X-ClipStudio-Request` header on all mutating `/api/` calls, 5-failure / 60-second login lockout, strict cross-user ownership (`404 not_found`), Fernet-encrypted YouTube tokens, path-traversal protection (`data/` is never statically mounted), and subprocess calls strictly using argument lists (`shell=False`).
 
 ## Privacy & What Leaves the Laptop
@@ -105,5 +113,5 @@ Invite up to 3 friends on your Tailscale network. ClipStudio detects `X-Forwarde
 
 - **Backend:** FastAPI, Uvicorn, SQLModel, SQLAlchemy, pydantic-settings, `argon2-cffi`, `cryptography`, `pytest`, `ruff`, `httpx`
 - **Media & AI:** FFmpeg (`libass`, `libx264`), `yt-dlp`, Deno, `faster-whisper`, `google-genai`, OpenCV + YuNet (`opencv_zoo`), PySceneDetect, Pillow
-- **Fonts (OFL):** Montserrat ExtraBold, Inter (Regular / SemiBold / Bold)
-- **Frontend (pending redesign):** React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Lucide, Motion, TanStack Query, Zustand, React Router
+- **Fonts (OFL):** Montserrat ExtraBold, Inter (Regular / SemiBold / Bold), Poppins ExtraBold, Noto Sans Devanagari
+- **Frontend (Aurora Glass):** React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Lucide, Motion, TanStack Query, Zustand, React Router

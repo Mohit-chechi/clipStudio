@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Build plan **Parts A–E** (`P01`–`P11`, Part B Hindi test, `F1`–`F11`, `B1`–`B5`, `E1`–`E12`) **complete**
-- **Next step:** Part F (user-side: drop optional licensed audio into `backend/assets/sfx` & `music`, Google Cloud YouTube setup, Tailscale, `ratings.csv` evaluation, disk cleanup, GitHub push)
+- **Current step:** Build plan **Parts A–E**, **Saved looks**, **OAuth cancel redirect**, `ratings.csv` template, and docs cleanup **complete**
+- **Next step:** Manual Part F tasks (optional licensed audio in `backend/assets/`, Google Cloud YouTube OAuth keys, filling `ratings.csv` on 3–5 videos incl. ≥2 Hindi, live Brave/phone visual QA, optional Tailscale sharing, orphaned folder cleanup, optional GitHub push)
 
 ## Done
 
@@ -119,11 +119,15 @@
 - **Part E new features (`E1`–`E6`, `E8`, `E10`, `E11`)**
   - Implemented `E1` Copy post text (`ClipCard.tsx`), `E2` Before/after `"Show original"` preview (`ClipEditor.tsx`), `E3` Colour looks (`none`/`bright`/`warm`/`mono`), `E4` Progress bar overlay, `E5` Extra caption styles (`neon_lime`, `minimal`), `E6` Punch-in opening zoom, `E8` `"Polish my short"` mode (`mode='short'`, `<=90s`, `min_words=5`, single clip, 3s trim min), `E10` Pause/filler tightening (`pipeline/tighten.py`), and `E11` Hinglish caption conversion (`POST /api/clips/{id}/romanize` with undo).
   - **Remaining Part E (`E7`, `E9`, `E12`):** Added `sfx` & `music` mixing (`mix_audio_effects()` with `adelay` + `sidechaincompress`), `GET /api/assets/audio`, `backend/assets/sfx/` & `music/` folders (empty — users add their own licensed files), and Brand Kit (`GET/PATCH /api/brand`, `POST/GET/DELETE /api/brand/logo`, top-right PNG logo overlay `apply_brand_logo()`, optional caption highlight color via `hex_to_ass_color()`, UI in `Settings.tsx` and `DetailsTab.tsx`).
+- **Post-Part E polish & Part F prep:**
+  - **YouTube OAuth cancel redirect (`F9` follow-up):** `GET /api/youtube/callback?error=...` now redirects to `/settings?youtube=cancelled`, and `Settings.tsx` displays a cancellation notice (`test_api_youtube.py` updated).
+  - **Saved looks (`BUILD_PLAN.md` "Later, maybe"):** Added `SavedLook` table (`saved_looks`, migrated `data/app.db` after backup `app-20261227-021024.db`), `backend/app/api/looks.py` (`GET/POST /api/looks`, `DELETE /api/looks/{look_id}`, owner-only, max 20/user), ownership test updates, `backend/tests/test_looks.py`, frontend hooks in `api/studio.ts`, and one-click apply/save/delete UI inside `DetailsTab.tsx`.
+  - **Docs & evaluation template:** Created `ratings.csv` pre-filled with the 3 existing ready clips (2 English, 1 Hindi, blank ratings), updated `README.md` (removed stale `162 tests`, `/docs`, and `pending redesign` notes; added Part E, Saved looks, audio folders, and Hindi font credits), and restored stray blank-line diffs on `.gitkeep` files.
 
 ## Known problems / open notes
 
-- **Milestone 6 Quality Gate still pending:** User explicitly redirected to build the full working **backend first** (keeping the frontend temporary for testing only, to be completely redesigned later). Real Gemini/Ollama runs (`M:\clipstudio\.env` missing) and 5-video `ratings.csv` check remain pending.
-- **No NVIDIA GPU:** Transcription runs on CPU (`int8`, `small.en`); `libx264` is used for video encoding.
-- **Disk space:** `M:` has `44.19 GB` free (just under the guide's `50 GB` target). Watch `M:\clipstudio\data\` size when processing long 1080p videos. `D:\AI-CLIPPING-PROJECT` only had `1.48 GB` free and is no longer used as the project root (original copy of `BUILD_GUIDE.MD` left untouched).
-- **Low free RAM during Step 0.1:** Only `0.93 GB` of `15.7 GB` was free when checked — closing heavy apps before Milestone 3 transcription will help.
-- **Guide minor typos:** `BUILD_GUIDE.md` mentions `C:\projects\clipstudio` in Milestone 0 (we use `M:\clipstudio`), and "Ideas to improve the project" says "after Step 16" instead of Milestone 14.
+- **Manual browser & phone QA pending:** Live automated visual QA in Chrome is unavailable because Chrome remote debugging (`DevToolsActivePort`) is disabled (user browses in Brave). Check all screens at desktop and ~360 px phone width after restarting `start.ps1`.
+- **Quality evaluation pending:** Live English (`08f2533e...`, 2 clips) and Hindi (`0eb6736e...`, 1 clip) runs are done, and `ratings.csv` is created; user still needs to score clips and run additional videos (target: 3–5 videos, ≥2 Hindi, ≥3/5 good or usable).
+- **YouTube live OAuth pending:** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are blank in `.env` until configured in Google Cloud Console. Remember to set `ALLOW_YOUTUBE_LINKS=false` before any public showcase.
+- **No NVIDIA GPU:** Transcription runs on CPU (`int8`, `small.en` for English, multilingual model for `auto`/`hi`); `libx264` is used for video encoding.
+- **Disk space:** `M:` has ~42–44 GB free (slightly under the guide's 50 GB target). Orphaned folders in `data/videos/` awaiting user confirmation before deletion: `867476484e4c9d703196bd898c2d8e6a` (111.64 MB, deleted project) and `927546a61c48681f82bed37587fb1f62` (28.36 MB, old CLI test).

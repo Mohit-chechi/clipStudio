@@ -148,3 +148,20 @@ class Post(SQLModel, table=True):
     youtube_id: str | None = Field(default=None)
     upload_url: str | None = Field(default=None)
     error: str | None = Field(default=None)
+
+
+class SavedLook(SQLModel, table=True):
+    __tablename__ = "saved_looks"
+
+    id: str = Field(default_factory=new_id, primary_key=True)
+    user_id: str = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    name: str = Field(max_length=60)
+    style: str = Field(default="bold_pop", max_length=32)
+    caption_position: str = Field(default="lower", max_length=16)
+    color_look: str = Field(default="none", max_length=16)
+    progress_bar: bool = Field(default=False)
+    punch_in: bool = Field(default=False)
+    tighten: bool = Field(default=False)
+    sfx: str = Field(default="none", max_length=64)
+    music: str = Field(default="none", max_length=64)
+    created_at: str = Field(default_factory=utc_now_iso)

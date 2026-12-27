@@ -67,11 +67,7 @@ def youtube_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     if error:
-        raise http_error(
-            400,
-            "youtube_denied",
-            "YouTube connection was cancelled.",
-        )
+        return RedirectResponse(url="/settings?youtube=cancelled", status_code=302)
     if not state or not oauth_state_store.consume(state, current_user.id):
         raise http_error(
             400,

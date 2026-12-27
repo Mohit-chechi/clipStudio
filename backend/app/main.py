@@ -11,6 +11,7 @@ from app.api.auth import router as auth_router
 from app.api.brand import router as brand_router
 from app.api.clips import router as clips_router
 from app.api.jobs import router as jobs_router
+from app.api.looks import router as looks_router
 from app.api.posts import router as posts_router
 from app.api.uploads import router as uploads_router
 from app.api.videos import router as videos_router
@@ -36,6 +37,7 @@ app.include_router(videos_router)
 app.include_router(clips_router)
 app.include_router(posts_router)
 app.include_router(jobs_router)
+app.include_router(looks_router)
 app.include_router(youtube_router)
 
 

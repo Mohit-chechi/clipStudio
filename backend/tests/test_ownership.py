@@ -11,7 +11,7 @@ from app.api.deps import get_uploads_dir, get_videos_dir
 from app.auth import CSRF_HEADER_NAME, create_user, login_rate_limiter
 from app.db import create_db_engine, get_engine, init_db
 from app.main import app
-from app.models import Clip, Post, Upload, Video
+from app.models import Clip, Post, SavedLook, Upload, Video
 
 PUBLIC_ROUTES = {
     ("GET", "/api/health"),
@@ -48,6 +48,7 @@ def test_every_api_route_requires_auth_except_public_ones(tmp_path: Path) -> Non
                 .replace("{clip_id}", "c1")
                 .replace("{post_id}", "p1")
                 .replace("{frame_name}", "frame_1.jpg")
+                .replace("{look_id}", "l1")
                 .replace("{chunk}", "0")
             )
             for method_lower in sorted(operations.keys()):
@@ -117,14 +118,20 @@ def test_cross_user_cannot_read_change_or_delete_other_users_data(tmp_path: Path
             title="Alice Scheduled Post",
             status="draft",
         )
-        db.add(alice_post)
+        alice_look = SavedLook(
+            user_id=alice_user.id,
+            name="Alice Preset",
+            style="bold_pop",
+        )
+        db.add_all([alice_post, alice_look])
         db.commit()
-        uid, avid, bvid, acid, apid = (
+        uid, avid, bvid, acid, apid, alid = (
             upload.id,
             alice_video.id,
             bob_video.id,
             alice_clip.id,
             alice_post.id,
+            alice_look.id,
         )
 
     vdir = videos_dir / avid
@@ -163,6 +170,7 @@ def test_cross_user_cannot_read_change_or_delete_other_users_data(tmp_path: Path
             bob.post("/api/posts", json={"clip_id": acid, "title": "Steal"}, headers=csrf),
             bob.patch(f"/api/posts/{apid}", json={"title": "Hacked"}, headers=csrf),
             bob.delete(f"/api/posts/{apid}", headers=csrf),
+            bob.delete(f"/api/looks/{alid}", headers=csrf),
         ]
         for resp in checks:
             assert resp.status_code == 404, f"{resp.request.method} {resp.request.url} -> {resp.status_code}"

@@ -1,6 +1,14 @@
 import { useState, type FormEvent } from 'react'
+import { Trash2 } from 'lucide-react'
 import type { ClipInfo } from '@/api/client'
-import { useAudioAssets, useSaveClip } from '@/api/studio'
+import {
+  useAudioAssets,
+  useCreateSavedLook,
+  useDeleteSavedLook,
+  useSaveClip,
+  useSavedLooks,
+  type SavedLookInfo,
+} from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
@@ -40,6 +48,11 @@ const POSITION_OPTIONS: { value: 'lower' | 'middle'; label: string }[] = [
 export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   const save = useSaveClip(videoId)
   const audioAssets = useAudioAssets()
+  const savedLooks = useSavedLooks()
+  const createLook = useCreateSavedLook()
+  const deleteLook = useDeleteSavedLook()
+  const [lookName, setLookName] = useState('')
+  const [appliedLookMsg, setAppliedLookMsg] = useState<string | null>(null)
   const [headline, setHeadline] = useState(clip.headline)
   const [description, setDescription] = useState(clip.description)
   const [tag1, setTag1] = useState(clip.hashtags[0] ?? '')
@@ -64,7 +77,46 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
 
   function markDirty() {
     setSavedMsg(false)
+    setAppliedLookMsg(null)
     onDirtyChange(true)
+  }
+
+  function applyLook(look: SavedLookInfo) {
+    setStyle(look.style)
+    setPosition(look.caption_position)
+    setColorLook(look.color_look)
+    setProgressBar(look.progress_bar)
+    setPunchIn(look.punch_in)
+    setTighten(look.tighten)
+    setSfx(look.sfx || 'none')
+    setMusic(look.music || 'none')
+    setSavedMsg(false)
+    setAppliedLookMsg(`Applied "${look.name}". Save details and apply changes to update the video.`)
+    onDirtyChange(true)
+  }
+
+  function handleSaveLook() {
+    const trimmed = lookName.trim()
+    if (!trimmed) return
+    createLook.mutate(
+      {
+        name: trimmed,
+        style,
+        caption_position: position,
+        color_look: colorLook,
+        progress_bar: progressBar,
+        punch_in: punchIn,
+        tighten,
+        sfx,
+        music,
+      },
+      {
+        onSuccess: (data) => {
+          setLookName('')
+          setAppliedLookMsg(`Saved look "${data.look.name}".`)
+        },
+      },
+    )
   }
 
   function handleSubmit(event: FormEvent) {
@@ -97,7 +149,87 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   }
 
   return (
-    <Panel>
+    <Panel className="flex flex-col gap-5">
+      <div className="flex flex-col gap-3 rounded-control border border-border bg-elevated/40 p-4">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-small font-medium text-ink">Saved looks</h3>
+          <p className="text-small text-ink-muted">
+            Reuse your caption style, colour, zoom, pause cut, and audio choices in one click.
+          </p>
+        </div>
+
+        {(savedLooks.data?.looks.length ?? 0) > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            {(savedLooks.data?.looks ?? []).map((look) => (
+              <div
+                key={look.id}
+                className="flex min-h-11 items-center overflow-hidden rounded-control border border-input bg-surface"
+              >
+                <button
+                  type="button"
+                  onClick={() => applyLook(look)}
+                  className="min-h-11 cursor-pointer px-3 text-small font-medium text-ink transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  {look.name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete look ${look.name}`}
+                  disabled={deleteLook.isPending}
+                  onClick={() => deleteLook.mutate(look.id)}
+                  className="flex size-11 cursor-pointer items-center justify-center border-l border-border text-ink-muted transition-colors hover:bg-coral/15 hover:text-coral focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : savedLooks.isPending ? (
+          <p className="text-small text-ink-muted">Loading saved looks...</p>
+        ) : (
+          <p className="text-small text-ink-muted">No saved looks yet.</p>
+        )}
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <Label htmlFor="saved-look-name">New look name</Label>
+            <Input
+              id="saved-look-name"
+              className="h-11"
+              maxLength={60}
+              placeholder="Podcast warm"
+              value={lookName}
+              onChange={(e) => setLookName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleSaveLook()
+                }
+              }}
+            />
+          </div>
+          <ActionButton
+            type="button"
+            tone="secondary"
+            busy={createLook.isPending}
+            disabled={!lookName.trim()}
+            onClick={handleSaveLook}
+          >
+            Save current look
+          </ActionButton>
+        </div>
+
+        {savedLooks.isError ? (
+          <ErrorBox
+            message={savedLooks.error.message}
+            onRetry={() => void savedLooks.refetch()}
+          />
+        ) : null}
+        {createLook.isError ? <ErrorBox message={createLook.error.message} /> : null}
+        {deleteLook.isError ? <ErrorBox message={deleteLook.error.message} /> : null}
+        {appliedLookMsg ? <p className="text-small text-lime">{appliedLookMsg}</p> : null}
+      </div>
+
       <form onSubmit={handleSubmit} className="flex flex-col gap-5">
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">

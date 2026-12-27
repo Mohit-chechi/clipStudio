@@ -234,6 +234,51 @@ export function useDeleteBrandLogo() {
   })
 }
 
+export interface SavedLookPayload {
+  name: string
+  style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
+  caption_position: 'lower' | 'middle'
+  color_look: 'none' | 'bright' | 'warm' | 'mono'
+  progress_bar: boolean
+  punch_in: boolean
+  tighten: boolean
+  sfx: string
+  music: string
+}
+
+export interface SavedLookInfo extends SavedLookPayload {
+  id: string
+  created_at: string
+}
+
+export function useSavedLooks() {
+  return useQuery({
+    queryKey: ['saved-looks'],
+    queryFn: () => apiRequest<{ looks: SavedLookInfo[] }>('/api/looks'),
+  })
+}
+
+export function useCreateSavedLook() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: SavedLookPayload) =>
+      apiRequest<{ look: SavedLookInfo }>('/api/looks', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['saved-looks'] }),
+  })
+}
+
+export function useDeleteSavedLook() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (lookId: string) =>
+      apiRequest<{ ok: boolean }>(`/api/looks/${lookId}`, { method: 'DELETE' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['saved-looks'] }),
+  })
+}
+
 export interface ClipChanges {
   start?: number
   end?: number
