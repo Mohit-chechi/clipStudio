@@ -24,6 +24,7 @@ import {
   LENGTH_OPTIONS,
   MODE_OPTIONS,
   STYLE_OPTIONS,
+  VIDEO_TYPE_OPTIONS,
   formatFileSize,
   loadSavedChoices,
   persistStartChoices,
@@ -33,7 +34,7 @@ import {
 import { formatDate } from '@/lib/format'
 import { videoStatus } from '@/lib/status'
 
-type ChipKey = 'language' | 'mode' | 'count' | 'length' | 'style' | null
+type ChipKey = 'language' | 'video_type' | 'mode' | 'count' | 'length' | 'style' | 'focus' | null
 
 function clipCountLabel(count: number): string {
   return count === 1 ? '1 clip' : `${count} clips`
@@ -49,6 +50,7 @@ export function Home() {
   const [choices, setChoices] = useState<SavedStartChoices>(() => loadSavedChoices())
   const [file, setFile] = useState<File | null>(null)
   const [link, setLink] = useState('')
+  const [focus, setFocus] = useState('')
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
   const [openChip, setOpenChip] = useState<ChipKey>(null)
   const [draggingPage, setDraggingPage] = useState(false)
@@ -56,6 +58,9 @@ export function Home() {
   const { create, percent } = useCreateProject(file, link, {
     title: '',
     ...choices,
+    focus,
+    range_start: null,
+    range_end: null,
     rights_confirmed: rightsConfirmed,
   })
 
@@ -113,6 +118,8 @@ export function Home() {
 
   const languageLabel =
     LANGUAGE_OPTIONS.find((o) => o.value === choices.language)?.label ?? 'Auto'
+  const videoTypeLabel =
+    VIDEO_TYPE_OPTIONS.find((o) => o.value === choices.video_type)?.label ?? 'Auto'
   const lengthLabel = LENGTH_OPTIONS.find((o) => o.value === choices.length_choice)?.hint ?? '30–60 s'
   const styleLabel = STYLE_OPTIONS.find((o) => o.value === choices.style)?.label ?? 'Bold Pop'
 
@@ -225,6 +232,7 @@ export function Home() {
             {(
               [
                 ['language', `${languageLabel} language`],
+                ['video_type', videoTypeLabel === 'Auto' ? 'Any type' : videoTypeLabel],
                 ['mode', choices.mode === 'short' ? 'Short video' : 'Long video'],
                 ...(choices.mode === 'long'
                   ? ([
@@ -233,6 +241,7 @@ export function Home() {
                     ] as [ChipKey, string][])
                   : []),
                 ['style', `Look: ${styleLabel}`],
+                ['focus', focus.trim() ? `About: ${focus.trim()}` : 'Find moments about...'],
               ] as [ChipKey, string][]
             ).map(([key, label]) => (
               <button
@@ -260,6 +269,13 @@ export function Home() {
                   value={choices.language}
                   options={LANGUAGE_OPTIONS}
                   onChange={(language) => updateChoices({ language })}
+                />
+              ) : openChip === 'video_type' ? (
+                <ChoiceGroup
+                  label="Video type"
+                  value={choices.video_type}
+                  options={VIDEO_TYPE_OPTIONS}
+                  onChange={(video_type) => updateChoices({ video_type })}
                 />
               ) : openChip === 'mode' ? (
                 <ChoiceGroup
@@ -294,6 +310,18 @@ export function Home() {
                   options={LENGTH_OPTIONS}
                   onChange={(length_choice) => updateChoices({ length_choice })}
                 />
+              ) : openChip === 'focus' ? (
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="home-focus">Find moments about (optional)</Label>
+                  <Input
+                    id="home-focus"
+                    className="h-11"
+                    maxLength={200}
+                    placeholder="money habits, study tips, career advice"
+                    value={focus}
+                    onChange={(e) => setFocus(e.target.value)}
+                  />
+                </div>
               ) : (
                 <ChoiceGroup
                   label="Caption style"

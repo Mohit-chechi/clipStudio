@@ -14,8 +14,10 @@ import {
   LENGTH_OPTIONS,
   MODE_OPTIONS,
   STYLE_OPTIONS,
+  VIDEO_TYPE_OPTIONS,
   formatFileSize,
   loadSavedChoices,
+  parseTimeInput,
   persistStartChoices,
   useCreateProject,
   type SavedStartChoices,
@@ -25,6 +27,9 @@ export function NewProject() {
   const [file, setFile] = useState<File | null>(null)
   const [link, setLink] = useState('')
   const [title, setTitle] = useState('')
+  const [focus, setFocus] = useState('')
+  const [fromTime, setFromTime] = useState('')
+  const [toTime, setToTime] = useState('')
   const [choices, setChoices] = useState<SavedStartChoices>(() => loadSavedChoices())
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -32,6 +37,9 @@ export function NewProject() {
   const { create, percent } = useCreateProject(file, link, {
     title,
     ...choices,
+    focus,
+    range_start: parseTimeInput(fromTime),
+    range_end: parseTimeInput(toTime),
     rights_confirmed: rightsConfirmed,
   })
 
@@ -217,6 +225,53 @@ export function NewProject() {
             options={LANGUAGE_OPTIONS}
             onChange={(language) => updateChoices({ language })}
           />
+
+          <ChoiceGroup
+            label="Video type"
+            value={choices.video_type}
+            options={VIDEO_TYPE_OPTIONS}
+            onChange={(video_type) => updateChoices({ video_type })}
+          />
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="project-focus">Find moments about (optional)</Label>
+            <Input
+              id="project-focus"
+              className="h-11"
+              maxLength={200}
+              placeholder="money habits, study tips, career advice"
+              value={focus}
+              disabled={create.isPending}
+              onChange={(e) => setFocus(e.target.value)}
+            />
+          </div>
+
+          {choices.mode === 'long' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="range-start">Only from (optional, e.g. 10:00)</Label>
+                <Input
+                  id="range-start"
+                  className="h-11"
+                  placeholder="0:00"
+                  value={fromTime}
+                  disabled={create.isPending}
+                  onChange={(e) => setFromTime(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="range-end">To (optional, e.g. 40:00)</Label>
+                <Input
+                  id="range-end"
+                  className="h-11"
+                  placeholder="40:00"
+                  value={toTime}
+                  disabled={create.isPending}
+                  onChange={(e) => setToTime(e.target.value)}
+                />
+              </div>
+            </div>
+          ) : null}
         </Panel>
 
         <div className="flex flex-col gap-4">

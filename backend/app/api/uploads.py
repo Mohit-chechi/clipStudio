@@ -56,6 +56,10 @@ class CompleteUploadRequest(BaseModel):
     style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] = "bold_pop"
     language: Literal["auto", "en", "hi"] = "auto"
     mode: Literal["long", "short"] = "long"
+    focus: str = Field(default="", max_length=200)
+    video_type: Literal["auto", "podcast", "interview", "lecture", "vlog"] = "auto"
+    range_start: float | None = Field(default=None, ge=0.0)
+    range_end: float | None = Field(default=None, gt=0.0)
     rights_confirmed: bool = False
 
 
@@ -279,6 +283,10 @@ def complete_upload(
             style=payload.style,
             language=payload.language,
             mode=payload.mode,
+            focus=payload.focus.strip(),
+            video_type=payload.video_type,
+            range_start=payload.range_start,
+            range_end=payload.range_end,
             rights_confirmed=True,
         )
         job = Job(

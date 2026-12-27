@@ -95,6 +95,10 @@ export interface VideoInfo {
   length_choice: string
   style: string
   mode?: 'long' | 'short'
+  focus?: string
+  video_type?: 'auto' | 'podcast' | 'interview' | 'lecture' | 'vlog'
+  range_start?: number | null
+  range_end?: number | null
   created_at: string
   job: JobInfo | null
 }
@@ -125,6 +129,7 @@ export interface ClipInfo {
   sfx?: string
   music?: string
   even_loudness?: boolean
+  is_manual?: boolean
   thumb_choice: string | null
   thumb_text: {
     line1?: string
@@ -168,6 +173,10 @@ export async function uploadFileInChunks(
     style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
     language?: 'auto' | 'en' | 'hi'
     mode?: 'long' | 'short'
+    focus?: string
+    video_type?: 'auto' | 'podcast' | 'interview' | 'lecture' | 'vlog'
+    range_start?: number | null
+    range_end?: number | null
     rights_confirmed: boolean
     onProgress: (pct: number) => void
     signal?: AbortSignal
@@ -218,6 +227,10 @@ export async function uploadFileInChunks(
       style: opts.style,
       language: opts.language ?? 'auto',
       mode: opts.mode ?? 'long',
+      focus: opts.focus ?? '',
+      video_type: opts.video_type ?? 'auto',
+      range_start: opts.range_start ?? null,
+      range_end: opts.range_end ?? null,
       rights_confirmed: opts.rights_confirmed,
     }),
   })

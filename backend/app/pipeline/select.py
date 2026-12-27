@@ -183,6 +183,9 @@ def select_clips(
     count: int = 5,
     length: tuple[int, int] = (30, 60),
     video_duration: float | None = None,
+    focus: str = "",
+    video_type: str = "auto",
+    loud_ids: set[int] | None = None,
 ) -> list[ClipCandidate]:
     """Chunk transcript, ask AI provider, convert times, score, filter, and rank."""
     if not sentences or not words:
@@ -190,10 +193,23 @@ def select_clips(
 
     chunks = chunk_sentences(sentences)
     all_candidates: list[ClipCandidate] = []
+    extra_kw: dict[str, object] = {}
+    if focus.strip():
+        extra_kw["focus"] = focus.strip()
+    if video_type and video_type != "auto":
+        extra_kw["video_type"] = video_type
+    if loud_ids:
+        extra_kw["loud_ids"] = loud_ids
 
     for chunk in chunks:
         valid_ids = {s.id for s in chunk}
-        proposals = provider.propose_clips(chunk, count=count, length=length)
+        if extra_kw:
+            try:
+                proposals = provider.propose_clips(chunk, count=count, length=length, **extra_kw)  # type: ignore[call-arg]
+            except TypeError:
+                proposals = provider.propose_clips(chunk, count=count, length=length)
+        else:
+            proposals = provider.propose_clips(chunk, count=count, length=length)
         for prop in proposals:
             if prop.start_sentence not in valid_ids or prop.end_sentence not in valid_ids:
                 continue

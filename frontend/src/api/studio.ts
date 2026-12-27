@@ -444,6 +444,36 @@ export function useRomanizeClip(videoId: string, clipId: string) {
   })
 }
 
+export function useMoreClips(videoId: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ job: JobInfo }>(`/api/videos/${videoId}/more-clips`, {
+        method: 'POST',
+      }),
+  })
+}
+
+export function useCreateManualClip(videoId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: { start: number; end: number; headline: string }) =>
+      apiRequest<{ clip: ClipInfo; job: JobInfo }>(`/api/videos/${videoId}/clips`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clips', videoId] }),
+  })
+}
+
+export function useSuggestTitles(clipId: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ titles: string[] }>(`/api/clips/${clipId}/titles`, {
+        method: 'POST',
+      }),
+  })
+}
+
 export function useDeleteVideo() {
   const queryClient = useQueryClient()
   return useMutation({

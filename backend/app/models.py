@@ -61,6 +61,10 @@ class Video(SQLModel, table=True):
     style: str = Field(default="bold_pop", max_length=32)
     language: str = Field(default="en", max_length=8)  # en | hi | auto
     mode: str = Field(default="long", max_length=16)  # long | short
+    focus: str = Field(default="", max_length=200)
+    video_type: str = Field(default="auto", max_length=16)
+    range_start: float | None = Field(default=None)
+    range_end: float | None = Field(default=None)
     rights_confirmed: bool = Field(default=False)
     created_at: str = Field(default_factory=utc_now_iso, index=True)
 
@@ -92,6 +96,7 @@ class Clip(SQLModel, table=True):
     sfx: str = Field(default="none", max_length=64)
     music: str = Field(default="none", max_length=64)
     even_loudness: bool = Field(default=True)
+    is_manual: bool = Field(default=False)
     thumb_choice: str = Field(default="frame_1.jpg", max_length=64)
     thumb_text: str = Field(default="{}")  # JSON object for headline lines/colors/pos
     decision: str = Field(default="pending", max_length=16)  # pending|approved|rejected

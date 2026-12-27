@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   CalendarPlus,
   Check,
@@ -7,6 +8,8 @@ import {
   Film,
   HelpCircle,
   Pencil,
+  Plus,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
@@ -16,8 +19,11 @@ import {
   downloadZip,
   useCancelVideo,
   useClips,
+  useJob,
+  useMoreClips,
   useRetryVideo,
   useSaveClip,
+  useSuggestTitles,
   useVideo,
 } from '@/api/studio'
 import { StatusChip } from '@/components/clip/StatusChip'
@@ -29,6 +35,7 @@ import { Panel } from '@/components/common/Panel'
 import { PhoneFrame } from '@/components/common/PhoneFrame'
 import { ScoreBar } from '@/components/common/ScoreBar'
 import { showToast } from '@/components/common/Toast'
+import { ManualClipDialog } from '@/components/project/ManualClipDialog'
 import { ProgressSteps } from '@/components/project/ProgressSteps'
 import { ScheduleDialog } from '@/components/schedule/ScheduleDialog'
 import {
@@ -55,11 +62,13 @@ function decisionLabel(decision: ClipInfo['decision']): string {
 }
 
 export function Project() {
+  const queryClient = useQueryClient()
   const { videoId = '' } = useParams()
   const navigate = useNavigate()
   const query = useVideo(videoId)
   const retry = useRetryVideo(videoId)
   const cancel = useCancelVideo(videoId)
+  const moreClips = useMoreClips(videoId)
   const isReady = query.data?.video.status === 'ready'
   const clipsQuery = useClips(videoId, isReady)
   const saveClip = useSaveClip(videoId)
@@ -67,14 +76,30 @@ export function Project() {
   const [activeIndex, setActiveIndex] = useState(0)
   const [scheduleClip, setScheduleClip] = useState<ClipInfo | null>(null)
   const [scheduledNotice, setScheduledNotice] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [watchJobId, setWatchJobId] = useState<string | null>(null)
+  const [titleChoices, setTitleChoices] = useState<{ clipId: string; titles: string[] } | null>(null)
   const [zipBusy, setZipBusy] = useState(false)
   const [zipError, setZipError] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
 
+  const watchedJob = useJob(watchJobId)
+  const watchState = watchedJob.data?.job.status
+  const watchBusy = watchJobId !== null && watchState !== 'done' && watchState !== 'failed'
+
+  useEffect(() => {
+    if (watchState === 'done') {
+      void queryClient.invalidateQueries({ queryKey: ['clips', videoId] })
+      showToast('Clips updated')
+      setWatchJobId(null)
+    }
+  }, [watchState, queryClient, videoId])
+
   const clips = useMemo(() => clipsQuery.data?.clips ?? [], [clipsQuery.data])
   const safeIndex = clips.length === 0 ? 0 : Math.min(activeIndex, clips.length - 1)
   const current = clips[safeIndex] ?? null
+  const suggestTitles = useSuggestTitles(current?.id ?? '')
 
   function setDecisionAndAdvance(clip: ClipInfo, next: ClipInfo['decision']) {
     const toggled: ClipInfo['decision'] = clip.decision === next ? 'pending' : next
@@ -199,6 +224,29 @@ export function Project() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isReady ? (
+            <>
+              <ActionButton
+                tone="secondary"
+                busy={moreClips.isPending || watchBusy}
+                onClick={() =>
+                  moreClips.mutate(undefined, {
+                    onSuccess: (data) => {
+                      setWatchJobId(data.job.id)
+                      showToast('Finding more clips...')
+                    },
+                  })
+                }
+              >
+                <Sparkles className="size-4" aria-hidden />
+                Find more clips
+              </ActionButton>
+              <ActionButton tone="secondary" onClick={() => setManualOpen(true)}>
+                <Plus className="size-4" aria-hidden />
+                Make a clip myself
+              </ActionButton>
+            </>
+          ) : null}
           {isReady && clips.length > 0 ? (
             <button
               type="button"
@@ -224,6 +272,10 @@ export function Project() {
       ) : null}
       {zipError ? <ErrorBox message={zipError} /> : null}
       {saveClip.isError ? <ErrorBox message={saveClip.error.message} /> : null}
+      {moreClips.isError ? <ErrorBox message={moreClips.error.message} /> : null}
+      {watchState === 'failed' ? (
+        <ErrorBox message={watchedJob.data?.job.error ?? 'Could not finish that job.'} />
+      ) : null}
 
       {isReady ? (
         clipsQuery.isPending ? (
@@ -351,10 +403,10 @@ export function Project() {
                     <span
                       className={cn(
                         'font-heading text-body font-medium tabular-nums',
-                        scoreToneClass(clip.score),
+                        clip.is_manual ? 'text-cyan text-xs' : scoreToneClass(clip.score),
                       )}
                     >
-                      {Math.round(clip.score)}
+                      {clip.is_manual ? 'Hand made' : Math.round(clip.score)}
                     </span>
                   </button>
                 )
@@ -363,34 +415,92 @@ export function Project() {
 
             {/* Right score and actions panel */}
             <Panel className="order-3 flex min-h-0 flex-col gap-5 overflow-y-auto">
-              <div className="flex items-center gap-4">
-                <span
-                  className={cn(
-                    'font-heading text-[44px] leading-none font-medium tabular-nums',
-                    scoreToneClass(current.score),
-                  )}
-                >
-                  {Math.round(current.score)}
-                </span>
-                <div className="min-w-0">
-                  <h2 className="font-heading text-section font-semibold text-ink">Potential</h2>
+              {current.is_manual ? (
+                <div className="flex flex-col gap-1">
+                  <span className="inline-flex w-fit rounded-full border border-cyan/50 bg-cyan/15 px-3 py-1 text-small font-medium text-cyan">
+                    Hand made
+                  </span>
                   <p className="text-small text-ink-muted">
-                    A guess to help you sort, not a promise.
+                    Chosen by you directly from the transcript.
                   </p>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-4">
+                    <span
+                      className={cn(
+                        'font-heading text-[44px] leading-none font-medium tabular-nums',
+                        scoreToneClass(current.score),
+                      )}
+                    >
+                      {Math.round(current.score)}
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="font-heading text-section font-semibold text-ink">Potential</h2>
+                      <p className="text-small text-ink-muted">
+                        A guess to help you sort, not a promise.
+                      </p>
+                    </div>
+                  </div>
 
-              <div className="flex flex-col gap-3">
-                <ScoreBar label="Hook" value={current.hook} tone="lime" />
-                <ScoreBar label="Pacing" value={current.pacing} tone="cyan" />
-                <ScoreBar label="Engagement" value={current.engagement} tone="violet" />
-              </div>
+                  <div className="flex flex-col gap-3">
+                    <ScoreBar label="Hook" value={current.hook} tone="lime" />
+                    <ScoreBar label="Pacing" value={current.pacing} tone="cyan" />
+                    <ScoreBar label="Engagement" value={current.engagement} tone="violet" />
+                  </div>
+                </>
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <h3 className="font-heading text-body font-semibold text-ink">Why this clip</h3>
                 <p className="text-small leading-relaxed text-ink-muted">
                   {current.reason || 'Selected as a strong standalone moment.'}
                 </p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-heading text-body font-semibold text-ink">Pick a title</h3>
+                  <ActionButton
+                    tone="secondary"
+                    busy={suggestTitles.isPending}
+                    onClick={() =>
+                      suggestTitles.mutate(undefined, {
+                        onSuccess: (data) =>
+                          setTitleChoices({ clipId: current.id, titles: data.titles }),
+                      })
+                    }
+                  >
+                    Suggest titles
+                  </ActionButton>
+                </div>
+                {suggestTitles.isError ? (
+                  <ErrorBox message={suggestTitles.error.message} />
+                ) : null}
+                {titleChoices && titleChoices.clipId === current.id ? (
+                  <div className="flex flex-col gap-1.5">
+                    {titleChoices.titles.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() =>
+                          saveClip.mutate(
+                            { clipId: current.id, changes: { headline: t } },
+                            { onSuccess: () => showToast('Title saved') },
+                          )
+                        }
+                        className={cn(
+                          'min-h-11 rounded-control border px-3 py-2 text-left text-small transition-colors',
+                          current.headline === t
+                            ? 'border-violet bg-violet/20 text-ink'
+                            : 'border-border bg-elevated/40 text-ink-muted hover:text-ink',
+                        )}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -444,6 +554,14 @@ export function Project() {
         clip={scheduleClip}
         onClose={() => setScheduleClip(null)}
         onScheduled={() => setScheduledNotice(true)}
+      />
+
+      <ManualClipDialog
+        open={manualOpen}
+        videoId={videoId}
+        minSeconds={video.mode === 'short' ? 3 : 20}
+        onClose={() => setManualOpen(false)}
+        onCreated={(jobId) => setWatchJobId(jobId)}
       />
 
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>

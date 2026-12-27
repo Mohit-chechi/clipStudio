@@ -306,6 +306,38 @@ def fix_clip_spelling(
     return {"changes": changes}
 
 
+@router.post("/{clip_id}/titles")
+def suggest_clip_titles(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, list[str]]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+    words = [
+        w.text
+        for w in load_transcript(transcript_path)
+        if w.start >= clip.start and w.end <= clip.end
+    ]
+    text = " ".join(words)
+    if not text.strip():
+        raise http_error(400, "no_words", "No words found inside this clip.")
+    try:
+        titles = GeminiClipProvider().suggest_titles(text, count=5)
+    except LLMProviderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    except Exception as exc:
+        raise http_error(
+            400,
+            "titles_failed",
+            "Could not suggest titles right now. Please try again.",
+        ) from exc
+    return {"titles": titles}
+
+
 @router.post("/{clip_id}/render", status_code=202)
 def queue_clip_render(
     clip_id: str,

@@ -66,6 +66,10 @@ _NEW_COLUMNS = (
     ("users", "custom_words", "VARCHAR(1000) NOT NULL DEFAULT ''"),
     ("videos", "language", "VARCHAR(8) NOT NULL DEFAULT 'en'"),
     ("videos", "mode", "VARCHAR(16) NOT NULL DEFAULT 'long'"),
+    ("videos", "focus", "VARCHAR(200) NOT NULL DEFAULT ''"),
+    ("videos", "video_type", "VARCHAR(16) NOT NULL DEFAULT 'auto'"),
+    ("videos", "range_start", "REAL"),
+    ("videos", "range_end", "REAL"),
     ("jobs", "post_id", "VARCHAR"),
     ("clips", "color_look", "VARCHAR(16) NOT NULL DEFAULT 'none'"),
     ("clips", "progress_bar", "BOOLEAN NOT NULL DEFAULT 0"),
@@ -74,6 +78,7 @@ _NEW_COLUMNS = (
     ("clips", "sfx", "VARCHAR(64) NOT NULL DEFAULT 'none'"),
     ("clips", "music", "VARCHAR(64) NOT NULL DEFAULT 'none'"),
     ("clips", "even_loudness", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("clips", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
     ("saved_looks", "even_loudness", "BOOLEAN NOT NULL DEFAULT 1"),
 )
 

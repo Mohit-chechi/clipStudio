@@ -4,9 +4,10 @@ import argparse
 import json
 import logging
 import shutil
+import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from sqlmodel import select
 from app.config import DATA_DIR, VIDEOS_DIR, SettingsError, settings
 from app.db import get_engine, init_db
 from app.models import Clip, Job, Post, User, Video, YouTubeAccount, utc_now_iso
+from app.pipeline.audio import loud_seconds, mark_loud_sentence_ids, read_mono
 from app.pipeline.captions import (
     CaptionPosition,
     CaptionStyle,
@@ -49,7 +51,13 @@ from app.pipeline.render import (
     render_tracked_vertical,
     resolve_audio_asset,
 )
-from app.pipeline.select import ClipCandidate, load_clips, save_clips, select_clips
+from app.pipeline.select import (
+    ClipCandidate,
+    load_clips,
+    overlap_ratio,
+    save_clips,
+    select_clips,
+)
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
 from app.pipeline.tighten import is_filler_word, keep_intervals, new_time
 from app.pipeline.transcribe import (
@@ -376,6 +384,10 @@ def process_video_job(
         default_style: CaptionStyle = video.style  # type: ignore[assignment]
         language = None if video.language == "auto" else video.language
         mode = video.mode or "long"
+        focus = (video.focus or "").strip()
+        video_type = video.video_type or "auto"
+        range_start = video.range_start
+        range_end = video.range_end
         owner = db.get(User, video.user_id)
         brand_color = owner.brand_color if owner is not None else ""
         brand_logo_rel = owner.brand_logo_path if owner is not None else None
@@ -564,13 +576,26 @@ def process_video_job(
                 ]
             else:
                 length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
+                filtered_sentences = _filter_sentences_by_range(
+                    transcript.sentences, range_start, range_end
+                )
+                loud_ids = _detect_loud_ids(video_dir, filtered_sentences)
+                select_kwargs: dict[str, Any] = {
+                    "count": clip_count,
+                    "length": length_range,
+                    "video_duration": duration,
+                }
+                if focus:
+                    select_kwargs["focus"] = focus
+                if video_type != "auto":
+                    select_kwargs["video_type"] = video_type
+                if loud_ids:
+                    select_kwargs["loud_ids"] = loud_ids
                 candidates = d.select_clips(
                     transcript.words,
-                    transcript.sentences,
+                    filtered_sentences,
                     provider,
-                    count=clip_count,
-                    length=length_range,
-                    video_duration=duration,
+                    **select_kwargs,
                 )
             reporter.report("choose", 60)
             d.save_clips(video_dir, candidates)
@@ -1291,6 +1316,124 @@ def check_scheduled_posts(
     return updated
 
 
+def _filter_sentences_by_range(
+    sentences: Sequence[Any],
+    range_start: float | None,
+    range_end: float | None,
+) -> list[Any]:
+    if range_start is None and range_end is None:
+        return list(sentences)
+    lo = float(range_start) if range_start is not None else 0.0
+    hi = float(range_end) if range_end is not None else float("inf")
+    picked = [s for s in sentences if s.end >= lo and s.start <= hi]
+    return picked or list(sentences)
+
+
+def _detect_loud_ids(video_dir: Path, sentences: Sequence[Any]) -> set[int]:
+    media = video_dir / "audio.wav"
+    if not media.is_file():
+        media = video_dir / "work.mp4"
+    if not media.is_file() or not sentences:
+        return set()
+    try:
+        samples = read_mono(media)
+        return mark_loud_sentence_ids(sentences, loud_seconds(samples))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        logger.debug("Skipping loud-moment detection for %s", media, exc_info=True)
+        return set()
+
+
+def more_clips_job(
+    engine: Engine,
+    job: Job,
+    *,
+    deps: WorkerDeps | None = None,
+) -> None:
+    """Find and render additional non-overlapping clips using the saved transcript (`C4`)."""
+    d = deps or WorkerDeps()
+    reporter = _StageReporter(engine, job.id, job.video_id, d.stage_hook)
+
+    with DBSession(engine) as db:
+        video = db.get(Video, job.video_id)
+        if video is None:
+            raise IngestError("video_missing", "This project no longer exists.")
+        duration = float(video.duration or 0.0)
+        clip_count = video.clip_count
+        length_choice = video.length_choice
+        default_style: CaptionStyle = video.style  # type: ignore[assignment]
+        focus = (video.focus or "").strip()
+        video_type = video.video_type or "auto"
+        range_start = video.range_start
+        range_end = video.range_end
+        existing = list(db.exec(select(Clip).where(Clip.video_id == video.id)).all())
+
+    video_dir = d.videos_dir / job.video_id
+    transcript_path = video_dir / "transcript.json"
+    if not transcript_path.is_file():
+        raise IngestError("transcript_missing", "Transcript is missing for this project.")
+
+    reporter.report("choose", 10)
+    words = d.load_transcript(transcript_path)
+    sentences = _filter_sentences_by_range(d.build_sentences(words), range_start, range_end)
+    loud_ids = _detect_loud_ids(video_dir, sentences)
+    provider = d.get_clip_provider()
+    if provider.name in ("gemini", "ollama"):
+        settings.require_for(provider.name)
+
+    length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
+    select_kwargs: dict[str, Any] = {
+        "count": clip_count,
+        "length": length_range,
+        "video_duration": duration or None,
+    }
+    if focus:
+        select_kwargs["focus"] = focus
+    if video_type != "auto":
+        select_kwargs["video_type"] = video_type
+    if loud_ids:
+        select_kwargs["loud_ids"] = loud_ids
+
+    candidates = d.select_clips(words, sentences, provider, **select_kwargs)
+    fresh = [
+        c
+        for c in candidates
+        if not any(overlap_ratio(c.start, c.end, ex.start, ex.end) > 0.30 for ex in existing)
+    ]
+    reporter.report("choose", 100)
+    if not fresh:
+        return
+
+    with DBSession(engine) as db:
+        new_rows = [
+            Clip(
+                video_id=job.video_id,
+                start=c.start,
+                end=c.end,
+                headline=c.headline,
+                reason=c.reason,
+                description=c.description,
+                hashtags=json.dumps(c.hashtags, ensure_ascii=False),
+                hook=round(c.hook),
+                pacing=round(c.pacing, 2),
+                engagement=round(c.engagement),
+                score=round(c.score, 2),
+                style=default_style,
+                caption_position="lower",
+                crop_mode="auto",
+                crop_x=0.5,
+            )
+            for c in fresh
+        ]
+        db.add_all(new_rows)
+        db.commit()
+        new_ids = [row.id for row in new_rows]
+
+    for idx, cid in enumerate(new_ids):
+        sub_job = Job(video_id=job.video_id, clip_id=cid, type="render_clip")
+        render_clip_job(engine, sub_job, deps=d)
+        reporter.report("render", ((idx + 1) / len(new_ids)) * 100)
+
+
 def default_job_handler(
     engine: Engine,
     job: Job,
@@ -1299,6 +1442,9 @@ def default_job_handler(
 ) -> None:
     if job.type == "process_video":
         process_video_job(engine, job, deps=deps)
+        return
+    if job.type == "more_clips":
+        more_clips_job(engine, job, deps=deps)
         return
     if job.type == "render_clip":
         render_clip_job(engine, job, deps=deps)

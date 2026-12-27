@@ -38,7 +38,17 @@ class CreateVideoRequest(BaseModel):
     style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] = "bold_pop"
     language: Literal["auto", "en", "hi"] = "auto"
     mode: Literal["long", "short"] = "long"
+    focus: str = Field(default="", max_length=200)
+    video_type: Literal["auto", "podcast", "interview", "lecture", "vlog"] = "auto"
+    range_start: float | None = Field(default=None, ge=0.0)
+    range_end: float | None = Field(default=None, gt=0.0)
     rights_confirmed: bool = False
+
+
+class CreateManualClipRequest(BaseModel):
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    headline: str = Field(default="Custom clip", min_length=1, max_length=120)
 
 
 class ExportClipsRequest(BaseModel):
@@ -95,6 +105,10 @@ def _serialize_video(
         "style": video.style,
         "language": video.language,
         "mode": video.mode,
+        "focus": video.focus or "",
+        "video_type": video.video_type or "auto",
+        "range_start": video.range_start,
+        "range_end": video.range_end,
         "rights_confirmed": video.rights_confirmed,
         "created_at": video.created_at,
         "job": _serialize_job(job),
@@ -139,6 +153,7 @@ def _serialize_clip(clip: Clip) -> dict[str, Any]:
         "sfx": clip.sfx or "none",
         "music": clip.music or "none",
         "even_loudness": bool(clip.even_loudness),
+        "is_manual": bool(clip.is_manual),
         "thumb_choice": clip.thumb_choice,
         "thumb_text": _safe_json(clip.thumb_text, {}),
         "decision": clip.decision,
@@ -194,6 +209,12 @@ def create_video_from_link(
     except IngestError as exc:
         raise http_error(400, exc.code, str(exc)) from exc
 
+    if (
+        payload.range_start is not None
+        and payload.range_end is not None
+        and payload.range_end <= payload.range_start
+    ):
+        raise http_error(400, "invalid_range", "End time must be after start time.")
     title = (payload.title or "YouTube video").strip()[:300]
     with DBSession(engine) as db:
         video = Video(
@@ -206,6 +227,10 @@ def create_video_from_link(
             length_choice=payload.length_choice,
             language=payload.language,
             mode=payload.mode,
+            focus=payload.focus.strip(),
+            video_type=payload.video_type,
+            range_start=payload.range_start,
+            range_end=payload.range_end,
             style=payload.style,
             rights_confirmed=True,
         )
@@ -270,6 +295,100 @@ def get_video(
             "video": _serialize_video(video, job, clip_total, _cover_clip_id(db, video.id)),
             "job": _serialize_job(job),
         }
+
+
+@router.post("/{video_id}/more-clips", status_code=202)
+def queue_more_clips(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    if video.status != "ready":
+        raise http_error(400, "not_ready", "Wait until this project finishes first.")
+    if _resolve_under_base(videos_dir, f"{video.id}/transcript.json") is None:
+        raise http_error(400, "transcript_missing", "Transcript is not ready for this project.")
+    with DBSession(engine) as db:
+        waiting = db.exec(
+            select(Job).where(
+                Job.video_id == video.id,
+                Job.type == "more_clips",
+                Job.status.in_(["queued", "running"]),  # type: ignore[union-attr]
+            )
+        ).first()
+        if waiting is not None:
+            return {"job": _serialize_job(waiting)}
+        job = Job(
+            video_id=video.id,
+            type="more_clips",
+            stage="choose",
+            status="queued",
+            progress=0,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return {"job": _serialize_job(job)}
+
+
+@router.post("/{video_id}/clips", status_code=201)
+def create_manual_clip(
+    video_id: str,
+    payload: CreateManualClipRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+) -> dict[str, Any]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    if video.status != "ready":
+        raise http_error(400, "not_ready", "Wait until this project finishes first.")
+    if payload.end <= payload.start:
+        raise http_error(400, "invalid_range", "End time must be after start time.")
+    length = payload.end - payload.start
+    min_len = 3.0 if video.mode == "short" else 20.0
+    if length < min_len or length > 90.0:
+        raise http_error(
+            400,
+            "invalid_length",
+            f"Clips must be between {int(min_len)} and 90 seconds long.",
+        )
+    if video.duration is not None and payload.end > video.duration + 0.5:
+        raise http_error(
+            400,
+            "range_out_of_bounds",
+            "End time cannot go past the end of the video.",
+        )
+    with DBSession(engine) as db:
+        clip = Clip(
+            video_id=video.id,
+            start=round(payload.start, 3),
+            end=round(payload.end, 3),
+            headline=payload.headline.strip()[:120] or "Custom clip",
+            reason="Chosen by hand from the transcript.",
+            description="",
+            hashtags=json.dumps(["#shorts", "#clip", "#video"]),
+            style=video.style,
+            caption_position="lower",
+            crop_mode="auto",
+            crop_x=0.5,
+            is_manual=True,
+            score=0.0,
+        )
+        db.add(clip)
+        db.flush()
+        job = Job(
+            video_id=video.id,
+            clip_id=clip.id,
+            type="render_clip",
+            stage="render",
+            status="queued",
+            progress=0,
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(clip)
+        db.refresh(job)
+        return {"clip": _serialize_clip(clip), "job": _serialize_job(job)}
 
 
 @router.delete("/{video_id}")

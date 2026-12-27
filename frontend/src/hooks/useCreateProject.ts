@@ -3,6 +3,8 @@ import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { apiRequest, uploadFileInChunks } from '@/api/client'
 
+export type VideoTypeValue = 'auto' | 'podcast' | 'interview' | 'lecture' | 'vlog'
+
 export interface ProjectOptions {
   title: string
   clip_count: number
@@ -10,6 +12,10 @@ export interface ProjectOptions {
   style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
   language: 'auto' | 'en' | 'hi'
   mode: 'long' | 'short'
+  focus: string
+  video_type: VideoTypeValue
+  range_start: number | null
+  range_end: number | null
   rights_confirmed: boolean
 }
 
@@ -19,6 +25,7 @@ export interface SavedStartChoices {
   style: ProjectOptions['style']
   language: ProjectOptions['language']
   mode: ProjectOptions['mode']
+  video_type: VideoTypeValue
 }
 
 const CHOICES_KEY = 'clipstudio-start-choices-v2'
@@ -29,6 +36,7 @@ export const DEFAULT_START_CHOICES: SavedStartChoices = {
   style: 'bold_pop',
   language: 'auto',
   mode: 'long',
+  video_type: 'auto',
 }
 
 export function loadSavedChoices(): SavedStartChoices {
@@ -60,6 +68,13 @@ export function loadSavedChoices(): SavedStartChoices {
           ? parsed.language
           : 'auto',
       mode: parsed.mode === 'short' || parsed.mode === 'long' ? parsed.mode : 'long',
+      video_type:
+        parsed.video_type === 'podcast' ||
+        parsed.video_type === 'interview' ||
+        parsed.video_type === 'lecture' ||
+        parsed.video_type === 'vlog'
+          ? parsed.video_type
+          : 'auto',
     }
   } catch {
     return DEFAULT_START_CHOICES
@@ -106,6 +121,26 @@ export const MODE_OPTIONS: { value: ProjectOptions['mode']; label: string; hint:
   { value: 'long', label: 'Cut clips from a long video', hint: '2 to 10 clips' },
   { value: 'short', label: 'Polish one short video', hint: '90 seconds or less' },
 ]
+
+export const VIDEO_TYPE_OPTIONS: { value: VideoTypeValue; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'podcast', label: 'Podcast' },
+  { value: 'interview', label: 'Interview' },
+  { value: 'lecture', label: 'Lecture' },
+  { value: 'vlog', label: 'Vlog' },
+]
+
+/** Parse `MM:SS`, `HH:MM:SS`, or seconds into non-negative seconds, or null if blank/invalid. */
+export function parseTimeInput(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed)
+  const parts = trimmed.split(':').map((p) => Number(p))
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null
+  if (parts.length === 2) return parts[0] * 60 + parts[1]
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2]
+  return null
+}
 
 export const LANGUAGE_OPTIONS: { value: ProjectOptions['language']; label: string }[] = [
   { value: 'auto', label: 'Auto' },

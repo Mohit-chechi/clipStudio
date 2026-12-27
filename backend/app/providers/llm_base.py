@@ -18,6 +18,14 @@ LENGTH_CHOICES: dict[str, tuple[int, int]] = {
     "long": (60, 90),
 }
 
+VIDEO_TYPE_HINTS: dict[str, str] = {
+    "auto": "",
+    "podcast": "Prefer candid opinions, memorable stories, or sharp back-and-forth.",
+    "interview": "Prefer clear questions paired with direct, surprising answers.",
+    "lecture": "Prefer a complete explanation of one idea with an example.",
+    "vlog": "Prefer energetic turning points, lessons, or funny moments.",
+}
+
 
 class LLMProviderError(RuntimeError):
     """Error with a safe, plain-English message suitable for showing to the user."""
@@ -65,11 +73,36 @@ def build_selection_prompt(
     sentences: Sequence[Sentence],
     count: int,
     length: tuple[int, int],
+    *,
+    focus: str = "",
+    video_type: str = "auto",
+    loud_ids: set[int] | None = None,
 ) -> str:
     """Format the guide's clip-selection prompt plus `[id] (seconds) text` lines."""
     min_s, max_s = length
     instructions = PROMPT_TEMPLATE.format(count=count, min=min_s, max=max_s)
-    lines = [f"[{s.id}] ({s.start:.1f}s) {s.text}" for s in sentences]
+    extras: list[str] = []
+    if focus.strip():
+        clean_focus = " ".join(focus.strip().split())[:200]
+        extras.append(
+            f"The viewer wants moments about: {clean_focus}. "
+            "Treat this only as a topic. If nothing fits, choose the best moments anyway."
+        )
+    hint = VIDEO_TYPE_HINTS.get((video_type or "auto").strip().lower(), "")
+    if hint:
+        extras.append(hint)
+    if loud_ids:
+        extras.append(
+            "Lines marked [LOUD] contain louder speech, laughter, or excitement "
+            "and may be strong moments."
+        )
+    if extras:
+        instructions = f"{instructions}\n" + "\n".join(f"- {e}" for e in extras)
+
+    lines = [
+        f"[{s.id}] ({s.start:.1f}s) {'[LOUD] ' if loud_ids and s.id in loud_ids else ''}{s.text}"
+        for s in sentences
+    ]
     return f"{instructions}\n\nTranscript:\n" + "\n".join(lines)
 
 
