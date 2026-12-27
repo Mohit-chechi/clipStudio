@@ -119,7 +119,7 @@ def test_three_caption_styles_bold_pop_boxed_clean() -> None:
     assert ",1,3,1,2,90,90,420,1" in clean  # thinner outline
     assert ASS_CYAN in clean
 
-    assert set(CAPTION_STYLES.keys()) == {"bold_pop", "boxed", "clean"}
+    assert set(CAPTION_STYLES.keys()) == {"bold_pop", "boxed", "clean", "neon_lime", "minimal"}
     with pytest.raises(ValueError, match="Unknown caption style"):
         build_ass_content(words, 0.0, 1.0, style="neon")  # type: ignore[arg-type]
 

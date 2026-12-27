@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { cn } from 'cn'
 import type { ClipInfo } from '@/api/client'
-import { useSaveClip, useTranscript } from '@/api/studio'
+import { useRomanizeClip, useSaveClip, useTranscript } from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { Panel } from '@/components/common/Panel'
@@ -31,7 +31,9 @@ interface CaptionsTabProps {
 export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) {
   const transcript = useTranscript(videoId)
   const save = useSaveClip(videoId)
+  const romanize = useRomanizeClip(videoId, clip.id)
   const [edits, setEdits] = useState<Record<string, string>>(clip.caption_edits ?? {})
+  const [prevBeforeRomanize, setPrevBeforeRomanize] = useState<Record<string, string> | null>(null)
   const [activeWordIndex, setActiveWordIndex] = useState<number | null>(null)
   const [draftWord, setDraftWord] = useState('')
   const [savedMsg, setSavedMsg] = useState(false)
@@ -72,6 +74,51 @@ export function CaptionsTab({ videoId, clip, onDirtyChange }: CaptionsTabProps) 
         <p className="mt-1 text-small text-ink-muted">
           Click any word to fix spelling. Original transcript timing stays unchanged.
         </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <ActionButton
+            tone="secondary"
+            busy={romanize.isPending}
+            onClick={() => {
+              const snapshot = { ...edits }
+              romanize.mutate(undefined, {
+                onSuccess: (data) => {
+                  setPrevBeforeRomanize(snapshot)
+                  setEdits(data.clip.caption_edits ?? {})
+                  onDirtyChange(false)
+                  setSavedMsg(true)
+                },
+              })
+            }}
+          >
+            Write Hindi in English letters
+          </ActionButton>
+          {prevBeforeRomanize !== null ? (
+            <ActionButton
+              tone="secondary"
+              busy={save.isPending}
+              onClick={() => {
+                save.mutate(
+                  { clipId: clip.id, changes: { caption_edits: prevBeforeRomanize } },
+                  {
+                    onSuccess: () => {
+                      setEdits(prevBeforeRomanize)
+                      setPrevBeforeRomanize(null)
+                      onDirtyChange(false)
+                      setSavedMsg(true)
+                    },
+                  },
+                )
+              }}
+            >
+              Undo Hinglish
+            </ActionButton>
+          ) : null}
+        </div>
+        {romanize.isError ? (
+          <div className="mt-3">
+            <ErrorBox message={romanize.error.message} />
+          </div>
+        ) : null}
       </div>
 
       {transcript.isPending ? (

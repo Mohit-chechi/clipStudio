@@ -53,8 +53,9 @@ class CompleteUploadRequest(BaseModel):
     title: str | None = Field(default=None, max_length=300)
     clip_count: int = Field(default=5, ge=2, le=10)
     length_choice: Literal["short", "medium", "long"] = "medium"
-    style: Literal["bold_pop", "boxed", "clean"] = "bold_pop"
+    style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] = "bold_pop"
     language: Literal["auto", "en", "hi"] = "auto"
+    mode: Literal["long", "short"] = "long"
     rights_confirmed: bool = False
 
 
@@ -251,6 +252,12 @@ def complete_upload(
 
         media_info = probe_media(source_path)
         validate_media_info(media_info)
+        if payload.mode == "short" and media_info.duration > 90.5:
+            raise http_error(
+                400,
+                "short_too_long",
+                "Short videos must be 90 seconds or less.",
+            )
     except IngestError as exc:
         shutil.rmtree(video_dir, ignore_errors=True)
         raise http_error(400, exc.code, str(exc)) from exc
@@ -271,6 +278,7 @@ def complete_upload(
             length_choice=payload.length_choice,
             style=payload.style,
             language=payload.language,
+            mode=payload.mode,
             rights_confirmed=True,
         )
         job = Job(

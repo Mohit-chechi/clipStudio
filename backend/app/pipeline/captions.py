@@ -25,14 +25,16 @@ MAX_HEADLINE_LINES = 2
 HEADLINE_MAX_CHARS_PER_LINE = 24
 ASS_YELLOW = "&H000AD6FF&"  # #FFD60A in ASS BGR order
 ASS_CYAN = "&H00C8B832&"    # #32B8C8 in ASS BGR order
+ASS_LIME = "&H006AD9B8&"    # #B8D96A in ASS BGR order
 ASS_WHITE = "&H00FFFFFF&"
 ASS_BLACK = "&H00000000&"
 ASS_DARK_BOX = "&H40101010&"
+ASS_SOFT_BOX = "&H66121E3D&"
 _BREAK_PUNCT = (".", ",", "?", "!", ";", ":", "\u0964", "\u0965")
 DEVANAGARI_FONT_NAME = "Poppins ExtraBold"
 DEVANAGARI_SIZE_SCALE = 1.35  # Poppins has tall line spacing, so it looks small without this
 
-CaptionStyle = Literal["bold_pop", "boxed", "clean"]
+CaptionStyle = Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"]
 CaptionPosition = Literal["lower", "middle"]
 _POSITION_LAYOUT: dict[CaptionPosition, tuple[int, int]] = {
     "lower": (2, CAPTION_MARGIN_BOTTOM),  # bottom-center, ~420 px above bottom
@@ -94,6 +96,32 @@ CAPTION_STYLES: dict[CaptionStyle, CaptionStyleSpec] = {
         border_style=1,
         outline=3,
         shadow=1,
+    ),
+    "neon_lime": CaptionStyleSpec(
+        name="Neon Lime",
+        font_name="Montserrat ExtraBold",
+        font_size=74,
+        primary_color=ASS_WHITE,
+        highlight_color=ASS_LIME,
+        outline_color=ASS_BLACK,
+        back_color="&H80000000&",
+        bold=0,
+        border_style=1,
+        outline=7,
+        shadow=2,
+    ),
+    "minimal": CaptionStyleSpec(
+        name="Minimal Box",
+        font_name="Inter SemiBold",
+        font_size=56,
+        primary_color=ASS_WHITE,
+        highlight_color=ASS_LIME,
+        outline_color=ASS_SOFT_BOX,
+        back_color=ASS_SOFT_BOX,
+        bold=0,
+        border_style=3,
+        outline=12,
+        shadow=0,
     ),
 }
 

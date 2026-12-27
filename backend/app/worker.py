@@ -35,9 +35,16 @@ from app.pipeline.ingest import (
     probe_media,
     validate_media_info,
 )
-from app.pipeline.render import RenderError, burn_in_captions, render_tracked_vertical
-from app.pipeline.select import load_clips, save_clips, select_clips
+from app.pipeline.render import (
+    ColorLook,
+    RenderError,
+    apply_raw_effects,
+    burn_in_captions,
+    render_tracked_vertical,
+)
+from app.pipeline.select import ClipCandidate, load_clips, save_clips, select_clips
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail, select_best_frames
+from app.pipeline.tighten import is_filler_word, keep_intervals, new_time
 from app.pipeline.transcribe import (
     TranscribeError,
     TranscriptResult,
@@ -128,6 +135,7 @@ class WorkerDeps:
     save_clips: Callable[..., Any] = save_clips
     load_clips: Callable[[Path], Any] = load_clips
     render_tracked_vertical: Callable[..., Any] = render_tracked_vertical
+    apply_raw_effects: Callable[..., Any] = apply_raw_effects
     write_ass_captions: Callable[..., Any] = write_ass_captions
     burn_in_captions: Callable[..., Any] = burn_in_captions
     write_srt_captions: Callable[..., Any] = write_srt_captions
@@ -357,6 +365,7 @@ def process_video_job(
         length_choice = video.length_choice
         default_style: CaptionStyle = video.style  # type: ignore[assignment]
         language = None if video.language == "auto" else video.language
+        mode = video.mode or "long"
 
     video_dir = d.videos_dir / job.video_id
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -422,6 +431,12 @@ def process_video_job(
         if not _nonempty_file(preview_path):
             d.make_preview_copy(work_path, video_dir)
 
+    if mode == "short" and duration > 90.5:
+        raise IngestError(
+            "short_too_long",
+            "Short videos must be 90 seconds or less.",
+        )
+
     with DBSession(engine) as db:
         video = db.get(Video, job.video_id)
         if video is not None:
@@ -449,10 +464,15 @@ def process_video_job(
             transcript = None
 
     if transcript is None:
+        transcribe_kwargs: dict[str, Any] = {}
+        if language != "en":
+            transcribe_kwargs["language"] = language
+        if mode == "short":
+            transcribe_kwargs["min_words"] = 5
         transcript = d.transcribe_video(
             video_dir,
             on_progress=lambda pct: reporter.report("transcribe", pct),
-            **({} if language == "en" else {"language": language}),
+            **transcribe_kwargs,
         )
     reporter.report("transcribe", 100)
 
@@ -481,15 +501,61 @@ def process_video_job(
             provider = d.get_clip_provider()
             if provider.name in ("gemini", "ollama"):
                 settings.require_for(provider.name)
-            length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
-            candidates = d.select_clips(
-                transcript.words,
-                transcript.sentences,
-                provider,
-                count=clip_count,
-                length=length_range,
-                video_duration=duration,
-            )
+            if mode == "short":
+                end_sec = round(max(1.0, duration), 3)
+                picked: list[Any] = []
+                try:
+                    picked = list(
+                        provider.propose_clips(
+                            transcript.sentences,
+                            1,
+                            (max(1, int(end_sec) - 2), max(5, int(end_sec) + 2)),
+                        )
+                    )
+                except Exception:
+                    logger.warning("Short-mode AI metadata failed; using video title fallback.", exc_info=True)
+                    picked = []
+                if picked:
+                    p0 = picked[0]
+                    headline = str(getattr(p0, "headline", "") or title)[:45]
+                    desc = str(getattr(p0, "description", "") or title)
+                    tags = list(getattr(p0, "hashtags", []) or ["#shorts", "#clips", "#video"])[:3]
+                    hook = int(getattr(p0, "hook", 75))
+                    engagement = int(getattr(p0, "engagement", 75))
+                    reason = str(getattr(p0, "reason", "") or "Full short video polished.")
+                else:
+                    headline = title[:45]
+                    desc = title
+                    tags = ["#shorts", "#clips", "#video"]
+                    hook = 75
+                    engagement = 75
+                    reason = "Full short video polished with vertical framing and captions."
+                candidates = [
+                    ClipCandidate(
+                        start=0.0,
+                        end=end_sec,
+                        headline=headline,
+                        reason=reason,
+                        description=desc,
+                        hashtags=tags,
+                        hook=hook,
+                        engagement=engagement,
+                        start_sentence=0,
+                        end_sentence=max(0, len(transcript.sentences) - 1),
+                        score=round(0.40 * hook + 0.35 * 75.0 + 0.25 * engagement, 2),
+                        pacing=75.0,
+                    )
+                ]
+            else:
+                length_range = LENGTH_CHOICES.get(length_choice, LENGTH_CHOICES["medium"])
+                candidates = d.select_clips(
+                    transcript.words,
+                    transcript.sentences,
+                    provider,
+                    count=clip_count,
+                    length=length_range,
+                    video_duration=duration,
+                )
             reporter.report("choose", 60)
             d.save_clips(video_dir, candidates)
 
@@ -548,6 +614,10 @@ def process_video_job(
             crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
             style: CaptionStyle = clip.style  # type: ignore[assignment]
             position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
+            color_look: ColorLook = clip.color_look  # type: ignore[assignment]
+            punch_in = bool(clip.punch_in)
+            tighten_on = bool(clip.tighten)
+            progress_bar_on = bool(clip.progress_bar)
 
             if not _nonempty_file(raw_path):
                 d.render_tracked_vertical(
@@ -558,17 +628,36 @@ def process_video_job(
                     crop_mode=crop_mode,
                     crop_x=clip.crop_x,
                 )
-            d.write_ass_captions(
+            fx_path, eff_words, eff_start, eff_end = _apply_clip_effects_and_timing(
+                raw_path,
+                clip_dir / "raw_fx.mp4",
                 transcript.words,
                 clip.start,
                 clip.end,
-                ass_path,
-                style=style,
-                caption_position=position,
-                headline=clip.headline,
+                color_look=color_look,
+                punch_in=punch_in,
+                tighten_on=tighten_on,
+                deps=d,
             )
-            d.burn_in_captions(raw_path, ass_path, final_mp4)
-            d.write_srt_captions(transcript.words, clip.start, clip.end, srt_path)
+            try:
+                d.write_ass_captions(
+                    eff_words,
+                    eff_start,
+                    eff_end,
+                    ass_path,
+                    style=style,
+                    caption_position=position,
+                    headline=clip.headline,
+                )
+                burn_kwargs: dict[str, Any] = {}
+                if progress_bar_on:
+                    burn_kwargs["progress_bar"] = True
+                    burn_kwargs["clip_duration"] = max(0.5, eff_end - eff_start)
+                d.burn_in_captions(fx_path, ass_path, final_mp4, **burn_kwargs)
+                d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)
+            finally:
+                if fx_path != raw_path:
+                    fx_path.unlink(missing_ok=True)
             raw_paths[clip.id] = raw_path
         elif _nonempty_file(raw_path):
             raw_paths[clip.id] = raw_path
@@ -695,6 +784,65 @@ def _refresh_thumbnail(
             db.commit()
 
 
+def _apply_clip_effects_and_timing(
+    raw_path: Path,
+    fx_path: Path,
+    words: list[Word],
+    start: float,
+    end: float,
+    *,
+    color_look: ColorLook,
+    punch_in: bool,
+    tighten_on: bool,
+    deps: WorkerDeps,
+) -> tuple[Path, list[Word], float, float]:
+    """Run optional pause tightening, punch-in zoom, and color look before captions."""
+    tighten_ranges: list[tuple[float, float]] | None = None
+    eff_words = words
+    eff_start = start
+    eff_end = end
+
+    if tighten_on:
+        rel_words = [
+            Word(
+                i=w.i,
+                start=max(0.0, w.start - start),
+                end=max(0.0, w.end - start),
+                text=w.text,
+                probability=w.probability,
+            )
+            for w in words
+            if w.start >= start and w.end <= end
+        ]
+        intervals = keep_intervals(rel_words, drop_fillers=True)
+        if intervals:
+            tighten_ranges = intervals
+            eff_words = [
+                Word(
+                    i=w.i,
+                    start=new_time(w.start, intervals),
+                    end=new_time(w.end, intervals),
+                    text=w.text,
+                    probability=w.probability,
+                )
+                for w in rel_words
+                if not is_filler_word(w.text)
+            ]
+            eff_start = 0.0
+            eff_end = round(sum(b - a for a, b in intervals), 3)
+
+    if tighten_ranges or punch_in or color_look != "none":
+        out = deps.apply_raw_effects(
+            raw_path,
+            fx_path,
+            color_look=color_look,
+            punch_in=punch_in,
+            tighten_ranges=tighten_ranges,
+        )
+        return Path(out), eff_words, eff_start, eff_end
+    return raw_path, eff_words, eff_start, eff_end
+
+
 def render_clip_job(
     engine: Engine,
     job: Job,
@@ -718,6 +866,10 @@ def render_clip_job(
         position: CaptionPosition = clip.caption_position  # type: ignore[assignment]
         crop_mode: CropMode = clip.crop_mode  # type: ignore[assignment]
         crop_x = clip.crop_x
+        color_look: ColorLook = clip.color_look  # type: ignore[assignment]
+        punch_in = bool(clip.punch_in)
+        tighten_on = bool(clip.tighten)
+        progress_bar_on = bool(clip.progress_bar)
         raw_edits = clip.caption_edits
 
     video_dir = d.videos_dir / job.video_id
@@ -729,6 +881,8 @@ def render_clip_job(
     reporter.report("render", 0)
     words = _apply_caption_edits(d.load_transcript(transcript_path), raw_edits)
     raw_path = clip_dir / "raw_rerender.mp4"
+    fx_path_candidate = clip_dir / "raw_rerender_fx.mp4"
+    fx_path: Path | None = None
     ass_path = clip_dir / "captions.ass"
     srt_path = clip_dir / "captions.srt"
     final_mp4 = clip_dir / "clip.mp4"
@@ -736,22 +890,40 @@ def render_clip_job(
         d.render_tracked_vertical(
             work_path, start, end, raw_path, crop_mode=crop_mode, crop_x=crop_x
         )
-        reporter.report("render", 50)
-        d.write_ass_captions(
+        reporter.report("render", 40)
+        fx_path, eff_words, eff_start, eff_end = _apply_clip_effects_and_timing(
+            raw_path,
+            fx_path_candidate,
             words,
             start,
             end,
+            color_look=color_look,
+            punch_in=punch_in,
+            tighten_on=tighten_on,
+            deps=d,
+        )
+        reporter.report("render", 60)
+        d.write_ass_captions(
+            eff_words,
+            eff_start,
+            eff_end,
             ass_path,
             style=style,
             caption_position=position,
             headline=headline,
         )
+        burn_kwargs: dict[str, Any] = {}
+        if progress_bar_on:
+            burn_kwargs["progress_bar"] = True
+            burn_kwargs["clip_duration"] = max(0.5, eff_end - eff_start)
         # burn_in_captions writes to clip.tmp.mp4 and replaces clip.mp4 only on success.
-        d.burn_in_captions(raw_path, ass_path, final_mp4)
-        d.write_srt_captions(words, start, end, srt_path)
-        _refresh_thumbnail(engine, job.clip_id, raw_path, clip_dir, d)
+        d.burn_in_captions(fx_path, ass_path, final_mp4, **burn_kwargs)
+        d.write_srt_captions(eff_words, eff_start, eff_end, srt_path)
+        _refresh_thumbnail(engine, job.clip_id, fx_path, clip_dir, d)
     finally:
         raw_path.unlink(missing_ok=True)
+        if fx_path is not None and fx_path != raw_path:
+            fx_path.unlink(missing_ok=True)
 
     with DBSession(engine) as db:
         db_clip = db.get(Clip, job.clip_id)

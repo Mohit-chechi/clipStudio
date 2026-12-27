@@ -17,8 +17,9 @@ interface ProjectOptions {
   title: string
   clip_count: number
   length_choice: 'short' | 'medium' | 'long'
-  style: 'bold_pop' | 'boxed' | 'clean'
+  style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
   language: 'auto' | 'en' | 'hi'
+  mode: 'long' | 'short'
   rights_confirmed: boolean
 }
 
@@ -67,6 +68,13 @@ const STYLE_OPTIONS: { value: ProjectOptions['style']; label: string }[] = [
   { value: 'bold_pop', label: 'Bold Pop' },
   { value: 'boxed', label: 'Boxed' },
   { value: 'clean', label: 'Clean' },
+  { value: 'neon_lime', label: 'Neon Lime' },
+  { value: 'minimal', label: 'Minimal Box' },
+]
+
+const MODE_OPTIONS: { value: ProjectOptions['mode']; label: string; hint: string }[] = [
+  { value: 'long', label: 'Cut clips from a long video', hint: '2 to 10 clips' },
+  { value: 'short', label: 'Polish one short video', hint: '90 seconds or less' },
 ]
 
 const LANGUAGE_OPTIONS: { value: ProjectOptions['language']; label: string }[] = [
@@ -83,6 +91,7 @@ export function NewProject() {
   const [lengthChoice, setLengthChoice] = useState<ProjectOptions['length_choice']>('medium')
   const [style, setStyle] = useState<ProjectOptions['style']>('bold_pop')
   const [language, setLanguage] = useState<ProjectOptions['language']>('auto')
+  const [mode, setMode] = useState<ProjectOptions['mode']>('long')
   const [rightsConfirmed, setRightsConfirmed] = useState(false)
   const [dragging, setDragging] = useState(false)
 
@@ -92,6 +101,7 @@ export function NewProject() {
     length_choice: lengthChoice,
     style,
     language,
+    mode,
     rights_confirmed: rightsConfirmed,
   })
 
@@ -206,6 +216,13 @@ export function NewProject() {
             Clip settings
           </h2>
 
+          <ChoiceGroup
+            label="What are you making?"
+            value={mode}
+            options={MODE_OPTIONS}
+            onChange={setMode}
+          />
+
           <div className="flex flex-col gap-2">
             <Label htmlFor="project-title">Title (optional)</Label>
             <Input
@@ -218,36 +235,40 @@ export function NewProject() {
             />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="clip-count">Number of clips</Label>
-              <span className="font-heading text-section font-semibold text-ink tabular-nums">
-                {clipCount}
-              </span>
-            </div>
-            <input
-              id="clip-count"
-              type="range"
-              min={2}
-              max={10}
-              step={1}
-              value={clipCount}
-              disabled={create.isPending}
-              onChange={(e) => setClipCount(Number(e.target.value))}
-              className="h-11 w-full cursor-pointer accent-violet focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            />
-            <div className="flex justify-between text-small text-ink-muted tabular-nums">
-              <span>2</span>
-              <span>10</span>
-            </div>
-          </div>
+          {mode === 'long' ? (
+            <>
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="clip-count">Number of clips</Label>
+                  <span className="font-heading text-section font-semibold text-ink tabular-nums">
+                    {clipCount}
+                  </span>
+                </div>
+                <input
+                  id="clip-count"
+                  type="range"
+                  min={2}
+                  max={10}
+                  step={1}
+                  value={clipCount}
+                  disabled={create.isPending}
+                  onChange={(e) => setClipCount(Number(e.target.value))}
+                  className="h-11 w-full cursor-pointer accent-violet focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                />
+                <div className="flex justify-between text-small text-ink-muted tabular-nums">
+                  <span>2</span>
+                  <span>10</span>
+                </div>
+              </div>
 
-          <ChoiceGroup
-            label="Clip length"
-            value={lengthChoice}
-            options={LENGTH_OPTIONS}
-            onChange={setLengthChoice}
-          />
+              <ChoiceGroup
+                label="Clip length"
+                value={lengthChoice}
+                options={LENGTH_OPTIONS}
+                onChange={setLengthChoice}
+              />
+            </>
+          ) : null}
 
           <ChoiceGroup
             label="Caption style"

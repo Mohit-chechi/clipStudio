@@ -1,4 +1,5 @@
-import { CalendarPlus, Check, Pencil, X } from 'lucide-react'
+import { useState } from 'react'
+import { CalendarPlus, Check, Copy, Pencil, X } from 'lucide-react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
 import type { ClipInfo } from '@/api/client'
@@ -48,8 +49,16 @@ export function ClipCard({
   onSchedule,
   onFocus,
 }: ClipCardProps) {
+  const [copied, setCopied] = useState(false)
   const approved = clip.decision === 'approved'
   const rejected = clip.decision === 'rejected'
+
+  async function copyPostText() {
+    const text = `${clip.headline}\n\n${clip.description}\n\n${clip.hashtags.join(' ')}`
+    await navigator.clipboard.writeText(text)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
     <Panel
@@ -143,6 +152,15 @@ export function ClipCard({
           </ActionButton>
         ) : null}
       </div>
+
+      <ActionButton
+        tone="secondary"
+        onClick={() => void copyPostText()}
+        className="w-full"
+      >
+        <Copy className="size-4" aria-hidden />
+        {copied ? 'Copied' : 'Copy post text'}
+      </ActionButton>
     </Panel>
   )
 }

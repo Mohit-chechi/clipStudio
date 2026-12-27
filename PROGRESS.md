@@ -2,8 +2,8 @@
 
 ## Current status
 
-- **Current step:** Build plan **Part A (`P01`–`P11`), Part B (Hindi test), Part C (`F1`–`F11`), and Part D (`B1`–`B5`)** implemented — running final verification and visual QA
-- **Next step:** Optional enhancements (`E1`–`E12`) or live YouTube Cloud setup / Tailscale sharing / college evaluation (`ratings.csv`)
+- **Current step:** Build plan **Parts A (`P01`–`P11`), B (Hindi test), C (`F1`–`F11`), D (`B1`–`B5`), and E (`E1`–`E6`, `E8`, `E10`, `E11`)** complete
+- **Next step:** Optional user-supplied asset features (`E7` SFX, `E9` music, `E12` brand kit) and Part F (Google Cloud YouTube setup, Tailscale, `ratings.csv` evaluation, disk cleanup)
 
 ## Done
 
@@ -115,7 +115,10 @@
   - **Chunk `B3` & `yt-dlp` 403 retry:** Preferred direct HTTP H.264 MP4/M4A with fallbacks (`b208a5c`) and added 3-attempt transient `403`/timeout/`5xx` fallback retries (`9481265`). Verified live download of Sunil Shetty Hindi clip (`-zmDmoceh3o`, 330.8 s, `1920x1080`, `47.3 MB`).
   - **Part B Hindi verification:** Processed *This Mindset Changed My Life | Sunil Shetty | Raj Shamani Clips* (`0eb6736e...`, `language='auto'`) end-to-end (`ready`, clip `"नौकरी एक जाल है"`, score `73.9`). User confirmed Hindi captions work well.
   - **Part C screens (`F1`–`F11`):** Built `Home` (cover thumbnails, delete dialog), `NewProject` (`ChoiceGroup`, resumable drag/drop upload, language selector), `Project` (5-step `ProgressSteps` with Cancel dialog, `ClipCard` grid, `ExportBar`, J/K/A/R/E shortcuts, `ScheduleDialog`), `ClipEditor` (`CutTab`, `CaptionsTab`, `FramingTab`, `ThumbnailTab` with `"Use this moment"`, `DetailsTab`, `RemakeButton`, unsaved warning), `Schedule`, `Settings`, `Privacy`, removed `/dev` & `TestConsole.tsx`, and added lazy route code-splitting (`App.tsx`, `AppShell.tsx`).
-  - **Part D remaining (`B1`, `B2`, `B4`, `B5`):** Added `POST /api/videos/{id}/cancel` with cooperative `JobCancelled` stopping, `POST /api/clips/{id}/frame` saving `frame_9.jpg` from `work.mp4`, `cover_clip_id` on Home video payloads, and updated `PROGRESS.md`, `CLAUDE.md`, and `README.md`.
+  - **Part D remaining (`B1`, `B2`, `B4`, `B5`):** Added `POST /api/videos/{id}/cancel` with cooperative `JobCancelled` stopping, `POST /api/clips/{id}/frame` saving `frame_9.jpg` from `work.mp4`, `cover_clip_id` on Home video payloads, and updated `PROGRESS.md`, `CLAUDE.md`, and `README.md` (`624fb9e`, `59efc0f`).
+- **Part E new features (`E1`–`E6`, `E8`, `E10`, `E11`)**
+  - Implemented `E1` Copy post text (`ClipCard.tsx`), `E2` Before/after `"Show original"` preview (`ClipEditor.tsx`), `E3` Colour looks (`none`/`bright`/`warm`/`mono`), `E4` Progress bar overlay, `E5` Extra caption styles (`neon_lime`, `minimal`), `E6` Punch-in opening zoom, `E8` `"Polish my short"` mode (`mode='short'`, `<=90s`, `min_words=5`, single clip, 3s trim min), `E10` Pause/filler tightening (`pipeline/tighten.py`), and `E11` Hinglish caption conversion (`POST /api/clips/{id}/romanize` with undo).
+  - Left `E7` (SFX), `E9` (background music), and `E12` (brand kit logo) unbundled because they require user-provided licensed media/brand assets.
 
 ## Known problems / open notes
 

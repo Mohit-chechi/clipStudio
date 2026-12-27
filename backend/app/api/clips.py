@@ -26,6 +26,9 @@ from app.models import Clip, Job, User, Video
 from app.pipeline.crop import CropMode
 from app.pipeline.render import RenderError, render_tracked_vertical
 from app.pipeline.thumbnail import ThumbnailError, render_thumbnail
+from app.pipeline.transcribe import load_transcript
+from app.providers.gemini import GeminiClipProvider
+from app.providers.llm_base import LLMProviderError
 
 router = APIRouter(prefix="/api/clips", tags=["clips"])
 
@@ -38,11 +41,15 @@ class PatchClipRequest(BaseModel):
     headline: str | None = Field(default=None, max_length=120)
     description: str | None = Field(default=None, max_length=5000)
     hashtags: list[str] | None = Field(default=None, min_length=3, max_length=3)
-    style: Literal["bold_pop", "boxed", "clean"] | None = None
+    style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] | None = None
     caption_position: Literal["lower", "middle"] | None = None
     caption_edits: dict[str, str] | None = None
     crop_mode: Literal["auto", "manual", "full"] | None = None
     crop_x: float | None = Field(default=None, ge=0.0, le=1.0)
+    color_look: Literal["none", "bright", "warm", "mono"] | None = None
+    progress_bar: bool | None = None
+    punch_in: bool | None = None
+    tighten: bool | None = None
     decision: Literal["pending", "approved", "rejected"] | None = None
 
 
@@ -94,11 +101,12 @@ def patch_clip(
             if new_end <= new_start:
                 raise http_error(400, "invalid_range", "End time must be after start time.")
             length = new_end - new_start
-            if length < 20.0 or length > 90.0:
+            min_length = 3.0 if video.mode == "short" else 20.0
+            if length < min_length or length > 90.0:
                 raise http_error(
                     400,
                     "invalid_length",
-                    "Clips must be between 20 and 90 seconds long.",
+                    f"Clips must be between {int(min_length)} and 90 seconds long.",
                 )
             if video.duration is not None and new_end > video.duration + 0.5:
                 raise http_error(
@@ -126,6 +134,14 @@ def patch_clip(
             clip.crop_mode = payload.crop_mode
         if payload.crop_x is not None:
             clip.crop_x = round(payload.crop_x, 4)
+        if payload.color_look is not None:
+            clip.color_look = payload.color_look
+        if payload.progress_bar is not None:
+            clip.progress_bar = payload.progress_bar
+        if payload.punch_in is not None:
+            clip.punch_in = payload.punch_in
+        if payload.tighten is not None:
+            clip.tighten = payload.tighten
         if payload.decision is not None:
             clip.decision = payload.decision
 
@@ -133,6 +149,65 @@ def patch_clip(
         db.commit()
         db.refresh(clip)
         return {"clip": _serialize_clip(clip)}
+
+
+@router.post("/{clip_id}/romanize")
+def romanize_clip_captions(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+
+    words = [
+        w
+        for w in load_transcript(transcript_path)
+        if w.start >= clip.start and w.end <= clip.end
+    ]
+    if not words:
+        raise http_error(400, "no_words", "No caption words were found in this clip.")
+
+    try:
+        romanized = GeminiClipProvider().romanize_words([w.text for w in words])
+    except LLMProviderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    except Exception as exc:
+        raise http_error(
+            400,
+            "romanize_failed",
+            "Could not convert these captions right now. Please try again.",
+        ) from exc
+
+    if len(romanized) != len(words):
+        raise http_error(
+            400,
+            "romanize_count_mismatch",
+            "Word count did not match. No captions were changed.",
+        )
+
+    try:
+        edits = json.loads(clip.caption_edits or "{}")
+    except json.JSONDecodeError:
+        edits = {}
+    if not isinstance(edits, dict):
+        edits = {}
+    for word, converted in zip(words, romanized, strict=True):
+        if converted != word.text:
+            edits[str(word.i)] = converted
+
+    with DBSession(engine) as db:
+        db_clip = db.get(Clip, clip.id)
+        if db_clip is None:
+            raise not_found("Clip was not found.")
+        db_clip.caption_edits = json.dumps(edits, ensure_ascii=False)
+        db.add(db_clip)
+        db.commit()
+        db.refresh(db_clip)
+        return {"clip": _serialize_clip(db_clip)}
 
 
 @router.post("/{clip_id}/render", status_code=202)

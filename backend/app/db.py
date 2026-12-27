@@ -62,7 +62,12 @@ def init_db(engine: Engine | None = None) -> Engine:
 # create_all() never changes an existing table, so new columns are listed here.
 _NEW_COLUMNS = (
     ("videos", "language", "VARCHAR(8) NOT NULL DEFAULT 'en'"),
+    ("videos", "mode", "VARCHAR(16) NOT NULL DEFAULT 'long'"),
     ("jobs", "post_id", "VARCHAR"),
+    ("clips", "color_look", "VARCHAR(16) NOT NULL DEFAULT 'none'"),
+    ("clips", "progress_bar", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("clips", "punch_in", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("clips", "tighten", "BOOLEAN NOT NULL DEFAULT 0"),
 )
 
 

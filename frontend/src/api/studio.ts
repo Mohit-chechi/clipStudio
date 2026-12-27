@@ -188,11 +188,15 @@ export interface ClipChanges {
   headline?: string
   description?: string
   hashtags?: string[]
-  style?: 'bold_pop' | 'boxed' | 'clean'
+  style?: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
   caption_position?: 'lower' | 'middle'
   caption_edits?: Record<string, string>
   crop_mode?: 'auto' | 'manual' | 'full'
   crop_x?: number
+  color_look?: 'none' | 'bright' | 'warm' | 'mono'
+  progress_bar?: boolean
+  punch_in?: boolean
+  tighten?: boolean
   decision?: 'pending' | 'approved' | 'rejected'
 }
 
@@ -256,6 +260,17 @@ export function useCaptureClipFrame(clipId: string) {
         body: JSON.stringify({ time }),
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clip-frames', clipId] }),
+  })
+}
+
+export function useRomanizeClip(videoId: string, clipId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ clip: ClipInfo }>(`/api/clips/${clipId}/romanize`, {
+        method: 'POST',
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clips', videoId] }),
   })
 }
 

@@ -11,10 +11,11 @@ import { formatTime } from '@/lib/format'
 interface CutTabProps {
   videoId: string
   clip: ClipInfo
+  minSeconds?: number
   onDirtyChange: (dirty: boolean) => void
 }
 
-export function CutTab({ videoId, clip, onDirtyChange }: CutTabProps) {
+export function CutTab({ videoId, clip, minSeconds = 20, onDirtyChange }: CutTabProps) {
   const transcript = useTranscript(videoId)
   const save = useSaveClip(videoId)
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -23,7 +24,7 @@ export function CutTab({ videoId, clip, onDirtyChange }: CutTabProps) {
   const [savedMsg, setSavedMsg] = useState(false)
 
   const length = end - start
-  const valid = length >= 20 && length <= 90
+  const valid = length >= minSeconds && length <= 90
 
   useEffect(() => {
     const el = videoRef.current
@@ -146,7 +147,7 @@ export function CutTab({ videoId, clip, onDirtyChange }: CutTabProps) {
 
       {!valid ? (
         <p className="text-small text-coral">
-          Clips must be between 20 and 90 seconds long.
+          Clips must be between {minSeconds} and 90 seconds long.
         </p>
       ) : null}
       {save.isError ? <ErrorBox message={save.error.message} /> : null}

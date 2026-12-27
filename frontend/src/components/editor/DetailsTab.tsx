@@ -14,10 +14,22 @@ interface DetailsTabProps {
   onDirtyChange: (dirty: boolean) => void
 }
 
-const STYLE_OPTIONS: { value: 'bold_pop' | 'boxed' | 'clean'; label: string }[] = [
+type StyleValue = 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
+type ColorLookValue = 'none' | 'bright' | 'warm' | 'mono'
+
+const STYLE_OPTIONS: { value: StyleValue; label: string }[] = [
   { value: 'bold_pop', label: 'Bold Pop' },
   { value: 'boxed', label: 'Boxed' },
   { value: 'clean', label: 'Clean' },
+  { value: 'neon_lime', label: 'Neon Lime' },
+  { value: 'minimal', label: 'Minimal Box' },
+]
+
+const COLOR_LOOK_OPTIONS: { value: ColorLookValue; label: string }[] = [
+  { value: 'none', label: 'Original' },
+  { value: 'bright', label: 'Bright' },
+  { value: 'warm', label: 'Warm' },
+  { value: 'mono', label: 'Black & white' },
 ]
 
 const POSITION_OPTIONS: { value: 'lower' | 'middle'; label: string }[] = [
@@ -32,12 +44,16 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
   const [tag1, setTag1] = useState(clip.hashtags[0] ?? '')
   const [tag2, setTag2] = useState(clip.hashtags[1] ?? '')
   const [tag3, setTag3] = useState(clip.hashtags[2] ?? '')
-  const [style, setStyle] = useState<'bold_pop' | 'boxed' | 'clean'>(
-    (clip.style as 'bold_pop' | 'boxed' | 'clean') || 'bold_pop',
+  const [style, setStyle] = useState<StyleValue>(
+    (clip.style as StyleValue) || 'bold_pop',
   )
   const [position, setPosition] = useState<'lower' | 'middle'>(
     (clip.caption_position as 'lower' | 'middle') || 'lower',
   )
+  const [colorLook, setColorLook] = useState<ColorLookValue>(clip.color_look ?? 'none')
+  const [progressBar, setProgressBar] = useState(Boolean(clip.progress_bar))
+  const [punchIn, setPunchIn] = useState(Boolean(clip.punch_in))
+  const [tighten, setTighten] = useState(Boolean(clip.tighten))
   const [savedMsg, setSavedMsg] = useState(false)
 
   const tags = [tag1.trim(), tag2.trim(), tag3.trim()]
@@ -60,6 +76,10 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
           hashtags: tags,
           style,
           caption_position: position,
+          color_look: colorLook,
+          progress_bar: progressBar,
+          punch_in: punchIn,
+          tighten,
         },
       },
       {
@@ -180,6 +200,55 @@ export function DetailsTab({ videoId, clip, onDirtyChange }: DetailsTabProps) {
             markDirty()
           }}
         />
+
+        <ChoiceGroup
+          label="Colour look"
+          value={colorLook}
+          options={COLOR_LOOK_OPTIONS}
+          onChange={(v) => {
+            setColorLook(v)
+            markDirty()
+          }}
+        />
+
+        <div className="flex flex-col gap-2">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
+            <input
+              type="checkbox"
+              checked={progressBar}
+              onChange={(e) => {
+                setProgressBar(e.target.checked)
+                markDirty()
+              }}
+              className="size-5 shrink-0 accent-violet"
+            />
+            <span>Add progress bar at the bottom</span>
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
+            <input
+              type="checkbox"
+              checked={punchIn}
+              onChange={(e) => {
+                setPunchIn(e.target.checked)
+                markDirty()
+              }}
+              className="size-5 shrink-0 accent-violet"
+            />
+            <span>Subtle opening zoom (1 to 2.5 s)</span>
+          </label>
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-control border border-border bg-elevated/40 px-4 py-2 text-ink">
+            <input
+              type="checkbox"
+              checked={tighten}
+              onChange={(e) => {
+                setTighten(e.target.checked)
+                markDirty()
+              }}
+              className="size-5 shrink-0 accent-violet"
+            />
+            <span>Remove long pauses and “um”</span>
+          </label>
+        </div>
 
         {save.isError ? <ErrorBox message={save.error.message} /> : null}
         {savedMsg ? <p className="text-small text-lime">Details saved.</p> : null}

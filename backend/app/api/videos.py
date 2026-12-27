@@ -35,8 +35,9 @@ class CreateVideoRequest(BaseModel):
     title: str | None = Field(default=None, max_length=300)
     clip_count: int = Field(default=5, ge=2, le=10)
     length_choice: Literal["short", "medium", "long"] = "medium"
-    style: Literal["bold_pop", "boxed", "clean"] = "bold_pop"
+    style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] = "bold_pop"
     language: Literal["auto", "en", "hi"] = "auto"
+    mode: Literal["long", "short"] = "long"
     rights_confirmed: bool = False
 
 
@@ -93,6 +94,7 @@ def _serialize_video(
         "length_choice": video.length_choice,
         "style": video.style,
         "language": video.language,
+        "mode": video.mode,
         "rights_confirmed": video.rights_confirmed,
         "created_at": video.created_at,
         "job": _serialize_job(job),
@@ -130,6 +132,10 @@ def _serialize_clip(clip: Clip) -> dict[str, Any]:
         "caption_edits": _safe_json(clip.caption_edits, {}),
         "crop_mode": clip.crop_mode,
         "crop_x": clip.crop_x,
+        "color_look": clip.color_look,
+        "progress_bar": bool(clip.progress_bar),
+        "punch_in": bool(clip.punch_in),
+        "tighten": bool(clip.tighten),
         "thumb_choice": clip.thumb_choice,
         "thumb_text": _safe_json(clip.thumb_text, {}),
         "decision": clip.decision,
@@ -196,6 +202,7 @@ def create_video_from_link(
             clip_count=payload.clip_count,
             length_choice=payload.length_choice,
             language=payload.language,
+            mode=payload.mode,
             style=payload.style,
             rights_confirmed=True,
         )

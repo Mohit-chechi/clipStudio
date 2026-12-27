@@ -6,15 +6,21 @@ from typing import Any
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel
 
 from app.config import settings
 from app.pipeline.transcribe import Sentence
 from app.providers.llm_base import (
     ClipProposalList,
+    LLMProviderError,
     ProposedClip,
     build_selection_prompt,
     call_with_retries,
 )
+
+
+class _RomanizedWordList(BaseModel):
+    words: list[str]
 
 
 class GeminiClipProvider:
@@ -75,3 +81,41 @@ class GeminiClipProvider:
             valid_ids,
             sleep=self._sleep,
         )
+
+    def romanize_words(self, words: Sequence[str]) -> list[str]:
+        """Transliterate a list of words into Hinglish / Roman letters, preserving count."""
+        if not words:
+            return []
+        api_key, model = self._resolve_credentials()
+        client = self._get_client(api_key)
+        numbered = "\n".join(f"{idx + 1}. {w}" for idx, w in enumerate(words))
+        prompt = (
+            "Convert each numbered word below into natural Roman-script letters (Hinglish if Hindi, "
+            "leave English words as they are). Keep punctuation intact. "
+            f"Return EXACTLY {len(words)} items in the exact same order.\n\n"
+            f"{numbered}"
+        )
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_RomanizedWordList,
+            temperature=0.0,
+        )
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+        raw = getattr(response, "text", None) or ""
+        try:
+            parsed = _RomanizedWordList.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMProviderError(
+                "romanize_invalid",
+                "Could not convert these captions right now. Please try again.",
+            ) from exc
+        if len(parsed.words) != len(words):
+            raise LLMProviderError(
+                "romanize_count_mismatch",
+                f"Expected {len(words)} converted words, got {len(parsed.words)}. No captions were changed.",
+            )
+        return [item.strip() or orig for item, orig in zip(parsed.words, words, strict=True)]

@@ -57,6 +57,7 @@ class Video(SQLModel, table=True):
     length_choice: str = Field(default="medium", max_length=16)
     style: str = Field(default="bold_pop", max_length=32)
     language: str = Field(default="en", max_length=8)  # en | hi | auto
+    mode: str = Field(default="long", max_length=16)  # long | short
     rights_confirmed: bool = Field(default=False)
     created_at: str = Field(default_factory=utc_now_iso, index=True)
 
@@ -81,6 +82,10 @@ class Clip(SQLModel, table=True):
     caption_edits: str = Field(default="{}")  # JSON map of word index -> edited text
     crop_mode: str = Field(default="auto", max_length=16)
     crop_x: float = Field(default=0.5, ge=0.0, le=1.0)
+    color_look: str = Field(default="none", max_length=16)  # none | bright | warm | mono
+    progress_bar: bool = Field(default=False)
+    punch_in: bool = Field(default=False)
+    tighten: bool = Field(default=False)
     thumb_choice: str = Field(default="frame_1.jpg", max_length=64)
     thumb_text: str = Field(default="{}")  # JSON object for headline lines/colors/pos
     decision: str = Field(default="pending", max_length=16)  # pending|approved|rejected

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Film } from 'lucide-react'
 import { Link, useParams } from 'react-router'
-import { useClips } from '@/api/studio'
+import { useClips, useVideo } from '@/api/studio'
+import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { EmptyState } from '@/components/common/EmptyState'
 import { ErrorBox } from '@/components/common/ErrorBox'
@@ -26,11 +27,14 @@ const TAB_OPTIONS: { value: EditorTab; label: string }[] = [
 
 export function ClipEditor() {
   const { videoId = '', clipId = '' } = useParams()
+  const videoQuery = useVideo(videoId)
   const clips = useClips(videoId)
   const [tab, setTab] = useState<EditorTab>('details')
   const [dirty, setDirty] = useState(false)
+  const [showOriginal, setShowOriginal] = useState(false)
 
   const clip = clips.data?.clips.find((item) => item.id === clipId)
+  const isShortMode = videoQuery.data?.video.mode === 'short'
 
   useEffect(() => {
     if (!dirty) return
@@ -111,6 +115,32 @@ export function ClipEditor() {
             preload="metadata"
             className="aspect-[9/16] w-full rounded-card bg-black"
           />
+          <ActionButton
+            tone="secondary"
+            aria-pressed={showOriginal}
+            onClick={() => setShowOriginal((prev) => !prev)}
+          >
+            {showOriginal ? 'Hide original' : 'Show original'}
+          </ActionButton>
+          {showOriginal ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-small text-ink-muted">Original video</p>
+              <video
+                src={`/api/videos/${videoId}/preview`}
+                controls
+                playsInline
+                muted
+                preload="metadata"
+                className="aspect-video w-full rounded-card bg-black"
+                onLoadedMetadata={(e) => {
+                  e.currentTarget.currentTime = clip.start
+                }}
+                onTimeUpdate={(e) => {
+                  if (e.currentTarget.currentTime >= clip.end) e.currentTarget.pause()
+                }}
+              />
+            </div>
+          ) : null}
           <RemakeButton videoId={videoId} clip={clip} />
         </div>
 
@@ -123,7 +153,13 @@ export function ClipEditor() {
           />
 
           {tab === 'cut' ? (
-            <CutTab key={clip.version} videoId={videoId} clip={clip} onDirtyChange={setDirty} />
+            <CutTab
+              key={clip.version}
+              videoId={videoId}
+              clip={clip}
+              minSeconds={isShortMode ? 3 : 20}
+              onDirtyChange={setDirty}
+            />
           ) : tab === 'captions' ? (
             <CaptionsTab key={clip.version} videoId={videoId} clip={clip} onDirtyChange={setDirty} />
           ) : tab === 'framing' ? (

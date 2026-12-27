@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -27,6 +28,20 @@ from app.pipeline.crop import (
 OUT_W = 1080
 OUT_H = 1920
 ASSETS_FONTS_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+
+ColorLook = Literal["none", "bright", "warm", "mono"]
+
+COLOR_LOOK_FILTERS: dict[ColorLook, str] = {
+    "none": "",
+    "bright": "eq=contrast=1.08:saturation=1.18:brightness=0.01",
+    "warm": "colorbalance=rs=0.06:bs=-0.06:rm=0.04:bm=-0.04,eq=saturation=1.08",
+    "mono": "hue=s=0,eq=contrast=1.1",
+}
+PUNCH_IN_FILTER = (
+    "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+    "scale=w='trunc(1080*(1+0.08*between(t,1,2.5))/2)*2':h=-2:eval=frame,"
+    "crop=1080:1920,setsar=1"
+)
 
 
 @dataclass(frozen=True)
@@ -722,6 +737,72 @@ def _rel_or_abs_posix(target: Path, base_dir: Path) -> str:
         return target.resolve().as_posix()
 
 
+def apply_raw_effects(
+    input_path: Path,
+    output_path: Path,
+    *,
+    color_look: ColorLook = "none",
+    punch_in: bool = False,
+    tighten_ranges: Sequence[tuple[float, float]] | None = None,
+    encoder: str | None = None,
+) -> Path:
+    """Apply optional pause tightening, punch-in zoom, and color look before captions."""
+    if not input_path.exists() or not input_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+
+    vf_parts: list[str] = []
+    af_parts: list[str] = []
+    if tighten_ranges:
+        expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in tighten_ranges)
+        vf_parts.append(f"select='{expr}',setpts=N/FRAME_RATE/TB")
+        af_parts.append(f"aselect='{expr}',asetpts=N/SR/TB")
+    if punch_in:
+        vf_parts.append(PUNCH_IN_FILTER)
+    look_filter = COLOR_LOOK_FILTERS.get(color_look, "")
+    if look_filter:
+        vf_parts.append(look_filter)
+
+    if not vf_parts and not af_parts:
+        if input_path.resolve() != output_path.resolve():
+            shutil.copy2(input_path, output_path)
+        return output_path
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(input_path)]
+    if vf_parts:
+        cmd.extend(["-vf", ",".join(vf_parts)])
+    if af_parts:
+        cmd.extend(["-af", ",".join(af_parts), *audio_encode_args()])
+    else:
+        cmd.extend(["-c:a", "copy"])
+    cmd.extend([*video_encode_args(encoder), "-movflags", "+faststart", str(tmp_path)])
+
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("effects_failed", "Could not apply video effects to this clip.")
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError(
+            "ffmpeg_missing",
+            "Video processing tool (ffmpeg) is not installed.",
+        ) from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
 def burn_in_captions(
     input_path: Path,
     ass_path: Path,
@@ -729,6 +810,8 @@ def burn_in_captions(
     *,
     fonts_dir: Path = ASSETS_FONTS_DIR,
     encoder: str | None = None,
+    progress_bar: bool = False,
+    clip_duration: float | None = None,
 ) -> Path:
     """Burn ASS captions into `input_path`, running FFmpeg inside the clip folder."""
     if not input_path.exists() or not input_path.is_file():
@@ -763,6 +846,23 @@ def burn_in_captions(
             fonts_rel = staged.name
 
         fonts_arg = _escape_ffmpeg_filter_value(fonts_rel)
+        if progress_bar and clip_duration and clip_duration > 0:
+            dur = f"{clip_duration:.3f}"
+            fc = (
+                "color=c=0x6C5CE4:s=1080x14:r=30[bar];"
+                f"[0:v]ass={ass_arg}:fontsdir={fonts_arg}[sub];"
+                f"[sub][bar]overlay=x='-w+w*t/{dur}':y=H-h:shortest=1[v]"
+            )
+            filter_args = ["-filter_complex", fc, "-map", "[v]", "-map", "0:a:0?"]
+        else:
+            filter_args = [
+                "-vf",
+                f"ass={ass_arg}:fontsdir={fonts_arg}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+            ]
         cmd = [
             "ffmpeg",
             "-hide_banner",
@@ -771,12 +871,7 @@ def burn_in_captions(
             "-y",
             "-i",
             in_arg,
-            "-vf",
-            f"ass={ass_arg}:fontsdir={fonts_arg}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
+            *filter_args,
             *video_encode_args(encoder),
             "-c:a",
             "copy",

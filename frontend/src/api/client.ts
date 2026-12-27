@@ -94,6 +94,7 @@ export interface VideoInfo {
   cover_clip_id?: string | null
   length_choice: string
   style: string
+  mode?: 'long' | 'short'
   created_at: string
   job: JobInfo | null
 }
@@ -117,6 +118,10 @@ export interface ClipInfo {
   caption_edits: Record<string, string>
   crop_mode: string
   crop_x: number
+  color_look?: 'none' | 'bright' | 'warm' | 'mono'
+  progress_bar?: boolean
+  punch_in?: boolean
+  tighten?: boolean
   thumb_choice: string | null
   thumb_text: {
     line1?: string
@@ -157,8 +162,9 @@ export async function uploadFileInChunks(
     title: string
     clip_count: number
     length_choice: 'short' | 'medium' | 'long'
-    style: 'bold_pop' | 'boxed' | 'clean'
+    style: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
     language?: 'auto' | 'en' | 'hi'
+    mode?: 'long' | 'short'
     rights_confirmed: boolean
     onProgress: (pct: number) => void
     signal?: AbortSignal
@@ -208,6 +214,7 @@ export async function uploadFileInChunks(
       length_choice: opts.length_choice,
       style: opts.style,
       language: opts.language ?? 'auto',
+      mode: opts.mode ?? 'long',
       rights_confirmed: opts.rights_confirmed,
     }),
   })
