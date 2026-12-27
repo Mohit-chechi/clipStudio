@@ -20,5 +20,5 @@ Start-Process powershell -ArgumentList @(
 )
 
 Start-Sleep -Seconds 2
-Start-Process "http://127.0.0.1:8000/docs"
+Start-Process "http://localhost:8000"
 Write-Host "ClipStudio started. Keep the server and worker windows open."
