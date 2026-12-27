@@ -16,6 +16,13 @@ import {
 } from 'lucide-react'
 import { ScoreRing } from '@/components/clip/ScoreRing'
 import { StatusChip } from '@/components/clip/StatusChip'
+import { ActionButton } from '@/components/common/ActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { PhoneFrame } from '@/components/common/PhoneFrame'
+import { ScoreBar } from '@/components/common/ScoreBar'
+import { Stat } from '@/components/common/Stat'
+import { Toast } from '@/components/common/Toast'
+import { ToggleRow } from '@/components/common/ToggleRow'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -84,6 +91,8 @@ const SWATCHES = [
 
 export function Styleguide() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [demoToggle, setDemoToggle] = useState(true)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [sampleTitle, setSampleTitle] = useState('How I stayed consistent for 30 days')
 
@@ -490,6 +499,56 @@ export function Styleguide() {
             </Card>
           </motion.section>
         </div>
+
+        {/* Version 2 shared parts showcase (D1) */}
+        <motion.section {...cardMotion} className="mt-8 flex flex-col gap-6">
+          <h2 className="font-heading text-section font-semibold text-ink">
+            Version 2 shared parts
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="Projects" value={6} />
+            <Stat label="Clips made" value={31} />
+            <Stat label="Approved" value={12} tone="lime" />
+            <Stat label="Stage token" value="bg-stage" tone="cyan" />
+          </div>
+          <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+            <div className="flex flex-col items-center rounded-card border border-border bg-stage p-6">
+              <PhoneFrame safeBox className="max-w-[200px]">
+                <div className="flex h-full items-center justify-center p-4 text-center text-small text-ink-muted">
+                  9:16 PhoneFrame with safe box
+                </div>
+              </PhoneFrame>
+            </div>
+            <div className="flex flex-col gap-4 rounded-card border border-border bg-surface p-6">
+              <ScoreBar label="Hook" value={90} tone="lime" />
+              <ScoreBar label="Pacing" value={74} tone="cyan" />
+              <ScoreBar label="Engagement" value={88} tone="violet" />
+              <ToggleRow
+                label="Even loudness"
+                hint="Keeps every clip at the same level"
+                checked={demoToggle}
+                onChange={setDemoToggle}
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <ActionButton tone="danger" onClick={() => setConfirmOpen(true)}>
+                  Delete project
+                </ActionButton>
+                <Toast message="Saved" />
+              </div>
+              <ConfirmDialog
+                open={confirmOpen}
+                title="Delete project?"
+                description="This removes the project and its clips from your laptop."
+                confirmLabel="Delete project"
+                onCancel={() => setConfirmOpen(false)}
+                onConfirm={() => {
+                  setConfirmOpen(false)
+                  showToast('Confirmed dialog action.')
+                }}
+              />
+            </div>
+          </div>
+        </motion.section>
       </main>
 
       {/* Phone bottom navigation (< 768px) */}

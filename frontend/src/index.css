@@ -17,6 +17,7 @@
 
   /* Signal Studio named colours */
   --color-canvas: var(--ss-canvas);
+  --color-stage: var(--ss-stage);
   --color-surface: var(--ss-surface);
   --color-elevated: var(--ss-elevated);
   --color-ink: var(--ss-text);

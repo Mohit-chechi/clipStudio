@@ -5,6 +5,7 @@
 
   /* Core palette */
   --ss-canvas: #121E3D;
+  --ss-stage: #0C1530;
   --ss-surface: #1C2C52;
   --ss-elevated: #263A68;
   --ss-text: #DCE6FF;
@@ -31,7 +32,7 @@
   /* Shape & layout */
   --ss-radius-control: 10px;
   --ss-radius-card: 14px;
-  --ss-sidebar-width: 232px;
+  --ss-sidebar-width: 72px;
   --ss-content-max: 1200px;
 
   /* Motion */
