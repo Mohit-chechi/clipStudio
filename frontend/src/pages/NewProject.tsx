@@ -1,11 +1,14 @@
 import { useState, type DragEvent, type FormEvent } from 'react'
 import { Film, Upload } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import { cn } from 'cn'
+import { apiRequest } from '@/api/client'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Panel } from '@/components/common/Panel'
+import { showToast } from '@/components/common/Toast'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
@@ -24,8 +27,11 @@ import {
 } from '@/hooks/useCreateProject'
 
 export function NewProject() {
+  const navigate = useNavigate()
   const [file, setFile] = useState<File | null>(null)
   const [link, setLink] = useState('')
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [batchError, setBatchError] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [focus, setFocus] = useState('')
   const [fromTime, setFromTime] = useState('')
@@ -51,7 +57,16 @@ export function NewProject() {
     })
   }
 
-  const canSubmit = (Boolean(file) || link.trim().length > 0) && rightsConfirmed && !create.isPending
+  const linkLines = link
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const tooManyLinks = linkLines.length > 10
+  const canSubmit =
+    (Boolean(file) || (linkLines.length > 0 && !tooManyLinks)) &&
+    rightsConfirmed &&
+    !create.isPending &&
+    !batchBusy
 
   function chooseFile(picked: File | null) {
     if (!picked) return
@@ -66,9 +81,36 @@ export function NewProject() {
     chooseFile(event.dataTransfer.files?.[0] ?? null)
   }
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (!canSubmit) return
+    setBatchError(null)
+    if (!file && linkLines.length > 1) {
+      setBatchBusy(true)
+      try {
+        for (const url of linkLines) {
+          await apiRequest('/api/videos', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...choices,
+              title: undefined,
+              focus,
+              range_start: parseTimeInput(fromTime),
+              range_end: parseTimeInput(toTime),
+              source_url: url,
+              rights_confirmed: true,
+            }),
+          })
+        }
+        showToast(`Queued ${linkLines.length} videos`)
+        void navigate('/')
+      } catch (err) {
+        setBatchError(err instanceof Error ? err.message : 'Could not queue all links.')
+      } finally {
+        setBatchBusy(false)
+      }
+      return
+    }
     create.mutate()
   }
 
@@ -137,21 +179,31 @@ export function NewProject() {
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="youtube-link">YouTube link</Label>
-            <Input
+            <Label htmlFor="youtube-link">
+              YouTube link (1 to 10 links, one per line)
+            </Label>
+            <textarea
               id="youtube-link"
-              type="url"
-              className="h-11"
+              rows={3}
+              className="w-full rounded-control border border-input bg-transparent px-3 py-2.5 text-body leading-relaxed text-ink placeholder:text-ink-muted focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
               placeholder="https://www.youtube.com/watch?v=..."
               value={link}
-              disabled={create.isPending}
+              disabled={create.isPending || batchBusy}
               onChange={(e) => {
                 const value = e.target.value
                 setLink(value)
                 if (value.trim()) setFile(null)
+                setBatchError(null)
                 create.reset()
               }}
             />
+            {tooManyLinks ? (
+              <p className="text-small text-coral">Enter 10 links or fewer at once.</p>
+            ) : linkLines.length > 1 ? (
+              <p className="text-small text-ink-muted">
+                {linkLines.length} links will be queued one after another.
+              </p>
+            ) : null}
           </div>
         </Panel>
 
@@ -296,11 +348,16 @@ export function NewProject() {
             </div>
           ) : null}
 
+          {batchError ? <ErrorBox message={batchError} /> : null}
           {create.isError ? <ErrorBox message={create.error.message} /> : null}
 
           <div className="flex flex-col gap-2">
-            <ActionButton type="submit" disabled={!canSubmit} busy={create.isPending}>
-              {create.isPending ? 'Starting project' : 'Make clips'}
+            <ActionButton
+              type="submit"
+              disabled={!canSubmit}
+              busy={create.isPending || batchBusy}
+            >
+              {create.isPending || batchBusy ? 'Starting project' : 'Make clips'}
             </ActionButton>
             <p className="text-small text-ink-muted">Videos up to 2 hours and 4 GB.</p>
           </div>

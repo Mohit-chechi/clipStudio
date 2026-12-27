@@ -500,6 +500,54 @@ export function useWaveform(videoId: string, enabled = true) {
   })
 }
 
+export interface StorageProjectInfo {
+  video_id: string
+  title: string
+  status: string
+  total_bytes: number
+  source_bytes: number
+}
+
+export interface StorageInfo {
+  total_bytes: number
+  source_bytes: number
+  projects: StorageProjectInfo[]
+}
+
+export function useStorage() {
+  return useQuery({
+    queryKey: ['storage'],
+    queryFn: () => apiRequest<StorageInfo>('/api/storage'),
+  })
+}
+
+export function useCleanupSource() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (videoId: string) =>
+      apiRequest<{ freed_bytes: number }>(`/api/videos/${videoId}/cleanup-source`, {
+        method: 'POST',
+      }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['storage'] }),
+  })
+}
+
+export interface PostKitInfo {
+  youtube_title: string
+  youtube_description: string
+  instagram_caption: string
+  linkedin_post: string
+}
+
+export function usePostKit(clipId: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<PostKitInfo>(`/api/clips/${clipId}/post-kit`, {
+        method: 'POST',
+      }),
+  })
+}
+
 export function useDeleteVideo() {
   const queryClient = useQueryClient()
   return useMutation({

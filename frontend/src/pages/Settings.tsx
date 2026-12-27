@@ -5,20 +5,26 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   useBrandKit,
   useChangePassword,
+  useCleanupSource,
   useConnectYouTube,
   useCustomWords,
   useDeleteBrandLogo,
   useDisconnectYouTube,
   useLogout,
+  useStorage,
   useUpdateBrandColor,
   useUpdateCustomWords,
   useUploadBrandLogo,
   useYouTubeAccount,
+  type StorageProjectInfo,
 } from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { ErrorBox } from '@/components/common/ErrorBox'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Panel } from '@/components/common/Panel'
+import { showToast } from '@/components/common/Toast'
+import { formatFileSize } from '@/hooks/useCreateProject'
 import {
   Dialog,
   DialogContent,
@@ -55,6 +61,9 @@ export function Settings() {
   const deleteLogo = useDeleteBrandLogo()
   const customWordsQuery = useCustomWords()
   const saveCustomWords = useUpdateCustomWords()
+  const storage = useStorage()
+  const cleanupSource = useCleanupSource()
+  const [cleanupTarget, setCleanupTarget] = useState<StorageProjectInfo | null>(null)
   const [wordsDraft, setWordsDraft] = useState('')
   const [wordsSynced, setWordsSynced] = useState(false)
   if (!wordsSynced && customWordsQuery.data) {
@@ -352,6 +361,54 @@ export function Settings() {
         )}
       </Panel>
 
+      <Panel className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-heading text-section font-semibold text-ink">Storage</h2>
+          {storage.data ? (
+            <span className="text-small text-ink-muted tabular-nums">
+              {formatFileSize(storage.data.total_bytes)} used
+            </span>
+          ) : null}
+        </div>
+        {storage.isPending ? (
+          <Skeleton className="h-24 w-full rounded-control" />
+        ) : storage.isError ? (
+          <ErrorBox message={storage.error.message} onRetry={() => void storage.refetch()} />
+        ) : storage.data.projects.length === 0 ? (
+          <p className="text-small text-ink-muted">No project files stored yet.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {storage.data.projects.map((p) => (
+              <div
+                key={p.video_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border bg-elevated/40 px-3.5 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-small font-medium text-ink">{p.title}</p>
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    Total: {formatFileSize(p.total_bytes)}
+                    {p.source_bytes > 0
+                      ? ` (${formatFileSize(p.source_bytes)} original file)`
+                      : ' (original file cleared)'}
+                  </p>
+                </div>
+                {p.source_bytes > 0 && p.status !== 'working' && p.status !== 'waiting' ? (
+                  <ActionButton
+                    tone="secondary"
+                    onClick={() => setCleanupTarget(p)}
+                  >
+                    Free space
+                  </ActionButton>
+                ) : null}
+              </div>
+            ))}
+            <p className="text-small text-ink-muted">
+              Free space deletes only the original uploaded/downloaded video. Your clips stay intact.
+            </p>
+          </div>
+        )}
+      </Panel>
+
       <Panel className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <ShieldCheck className="size-5 shrink-0 text-cyan" aria-hidden />
@@ -420,6 +477,54 @@ export function Settings() {
         )}
       </Panel>
 
+      <Panel className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-heading text-section font-semibold text-ink">Storage</h2>
+          {storage.data ? (
+            <span className="text-small text-ink-muted tabular-nums">
+              {formatFileSize(storage.data.total_bytes)} used
+            </span>
+          ) : null}
+        </div>
+        {storage.isPending ? (
+          <Skeleton className="h-24 w-full rounded-control" />
+        ) : storage.isError ? (
+          <ErrorBox message={storage.error.message} onRetry={() => void storage.refetch()} />
+        ) : storage.data.projects.length === 0 ? (
+          <p className="text-small text-ink-muted">No project files stored yet.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {storage.data.projects.map((p) => (
+              <div
+                key={p.video_id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-border bg-elevated/40 px-3.5 py-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-small font-medium text-ink">{p.title}</p>
+                  <p className="text-xs text-ink-muted tabular-nums">
+                    Total: {formatFileSize(p.total_bytes)}
+                    {p.source_bytes > 0
+                      ? ` (${formatFileSize(p.source_bytes)} original file)`
+                      : ' (original file cleared)'}
+                  </p>
+                </div>
+                {p.source_bytes > 0 && p.status !== 'working' && p.status !== 'waiting' ? (
+                  <ActionButton
+                    tone="secondary"
+                    onClick={() => setCleanupTarget(p)}
+                  >
+                    Free space
+                  </ActionButton>
+                ) : null}
+              </div>
+            ))}
+            <p className="text-small text-ink-muted">
+              Free space deletes only the original uploaded/downloaded video. Your clips stay intact.
+            </p>
+          </div>
+        )}
+      </Panel>
+
       <Panel className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-heading text-section font-semibold text-ink">Sign out</h2>
@@ -429,6 +534,29 @@ export function Settings() {
           Sign out
         </ActionButton>
       </Panel>
+
+      <ConfirmDialog
+        open={cleanupTarget !== null}
+        title="Free space?"
+        description={
+          cleanupTarget
+            ? `Delete only the original source video for “${cleanupTarget.title}” (${formatFileSize(cleanupTarget.source_bytes)}). Your finished clips stay intact.`
+            : ''
+        }
+        confirmLabel="Free space"
+        busy={cleanupSource.isPending}
+        error={cleanupSource.isError ? cleanupSource.error.message : null}
+        onCancel={() => setCleanupTarget(null)}
+        onConfirm={() => {
+          if (!cleanupTarget) return
+          cleanupSource.mutate(cleanupTarget.video_id, {
+            onSuccess: (res) => {
+              showToast(`Freed ${formatFileSize(res.freed_bytes)}`)
+              setCleanupTarget(null)
+            },
+          })
+        }}
+      />
 
       <Dialog
         open={confirmDisconnect}

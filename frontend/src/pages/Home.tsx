@@ -4,7 +4,7 @@ import { motion } from 'motion/react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
 import type { VideoInfo } from '@/api/client'
-import { useDeleteVideo, useVideos } from '@/api/studio'
+import { useDeleteVideo, useStorage, useVideos } from '@/api/studio'
 import { StatusChip } from '@/components/clip/StatusChip'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
@@ -42,6 +42,7 @@ function clipCountLabel(count: number): string {
 
 export function Home() {
   const query = useVideos()
+  const storage = useStorage()
   const remove = useDeleteVideo()
   const [target, setTarget] = useState<VideoInfo | null>(null)
   const [search, setSearch] = useState('')
@@ -359,10 +360,14 @@ export function Home() {
 
       {/* Stats row */}
       {!query.isPending && !query.isError ? (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <Stat label="Projects" value={allVideos.length} />
           <Stat label="Clips made" value={totalClips} tone="cyan" />
           <Stat label="Projects ready" value={readyCount} tone="lime" />
+          <Stat
+            label="Space used"
+            value={storage.data ? formatFileSize(storage.data.total_bytes) : '—'}
+          />
         </div>
       ) : null}
 

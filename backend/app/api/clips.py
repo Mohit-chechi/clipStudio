@@ -450,6 +450,43 @@ def export_clip_aspect(
     return serve_range_file(out_mp4, request, media_type="video/mp4", download_name=f"{slug}-{tag}.mp4")
 
 
+@router.post("/{clip_id}/post-kit")
+def build_clip_post_kit(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, str]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    transcript_text = ""
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is not None:
+        transcript_text = " ".join(
+            w.text
+            for w in load_transcript(transcript_path)
+            if w.start >= clip.start and w.end <= clip.end
+        )
+    try:
+        hashtags = json.loads(clip.hashtags or "[]")
+    except json.JSONDecodeError:
+        hashtags = []
+    try:
+        return GeminiClipProvider().generate_post_kit(
+            headline=clip.headline,
+            description=clip.description,
+            hashtags=[str(h) for h in hashtags] if isinstance(hashtags, list) else [],
+            transcript_text=transcript_text,
+        )
+    except LLMProviderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    except Exception as exc:
+        raise http_error(
+            400,
+            "post_kit_failed",
+            "Could not write the post kit right now. Please try again.",
+        ) from exc
+
+
 @router.post("/{clip_id}/render", status_code=202)
 def queue_clip_render(
     clip_id: str,

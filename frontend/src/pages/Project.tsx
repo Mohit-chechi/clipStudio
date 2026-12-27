@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  Bell,
   CalendarPlus,
   Check,
   Copy,
@@ -21,10 +22,12 @@ import {
   useClips,
   useJob,
   useMoreClips,
+  usePostKit,
   useRetryVideo,
   useSaveClip,
   useSuggestTitles,
   useVideo,
+  type PostKitInfo,
 } from '@/api/studio'
 import { StatusChip } from '@/components/clip/StatusChip'
 import { ActionButton } from '@/components/common/ActionButton'
@@ -79,10 +82,34 @@ export function Project() {
   const [manualOpen, setManualOpen] = useState(false)
   const [watchJobId, setWatchJobId] = useState<string | null>(null)
   const [titleChoices, setTitleChoices] = useState<{ clipId: string; titles: string[] } | null>(null)
+  const [postKitData, setPostKitData] = useState<PostKitInfo | null>(null)
+  const [notifyEnabled, setNotifyEnabled] = useState(false)
+  const prevStatusRef = useRef<string | null>(null)
   const [zipBusy, setZipBusy] = useState(false)
   const [zipError, setZipError] = useState<string | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+
+  const videoStatusNow = query.data?.video.status ?? null
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    prevStatusRef.current = videoStatusNow
+    if (
+      notifyEnabled &&
+      prev &&
+      (prev === 'waiting' || prev === 'working') &&
+      (videoStatusNow === 'ready' || videoStatusNow === 'failed') &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    ) {
+      new Notification('ClipStudio', {
+        body:
+          videoStatusNow === 'ready'
+            ? `"${query.data?.video.title ?? 'Project'}" is ready!`
+            : `"${query.data?.video.title ?? 'Project'}" failed to process.`,
+      })
+    }
+  }, [notifyEnabled, videoStatusNow, query.data?.video.title])
 
   const watchedJob = useJob(watchJobId)
   const watchState = watchedJob.data?.job.status
@@ -100,6 +127,7 @@ export function Project() {
   const safeIndex = clips.length === 0 ? 0 : Math.min(activeIndex, clips.length - 1)
   const current = clips[safeIndex] ?? null
   const suggestTitles = useSuggestTitles(current?.id ?? '')
+  const postKit = usePostKit(current?.id ?? '')
 
   function setDecisionAndAdvance(clip: ClipInfo, next: ClipInfo['decision']) {
     const toggled: ClipInfo['decision'] = clip.decision === next ? 'pending' : next
@@ -224,6 +252,26 @@ export function Project() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!isReady && video.status !== 'failed' && typeof Notification !== 'undefined' ? (
+            <ActionButton
+              tone="secondary"
+              onClick={async () => {
+                if (Notification.permission === 'granted') {
+                  setNotifyEnabled(true)
+                  showToast('We will notify you when it finishes')
+                  return
+                }
+                const perm = await Notification.requestPermission()
+                if (perm === 'granted') {
+                  setNotifyEnabled(true)
+                  showToast('We will notify you when it finishes')
+                }
+              }}
+            >
+              <Bell className="size-4" aria-hidden />
+              {notifyEnabled ? 'Notifications on' : 'Notify me'}
+            </ActionButton>
+          ) : null}
           {isReady ? (
             <>
               <ActionButton
@@ -538,6 +586,19 @@ export function Project() {
                     Schedule on YouTube
                   </ActionButton>
                 ) : null}
+                <ActionButton
+                  tone="secondary"
+                  busy={postKit.isPending}
+                  onClick={() =>
+                    postKit.mutate(undefined, {
+                      onSuccess: (data) => setPostKitData(data),
+                    })
+                  }
+                >
+                  <Sparkles className="size-4" aria-hidden />
+                  Post kit
+                </ActionButton>
+                {postKit.isError ? <ErrorBox message={postKit.error.message} /> : null}
                 <ActionButton tone="secondary" onClick={() => void handleCopyPost(current)}>
                   <Copy className="size-4" aria-hidden />
                   Copy post text
@@ -578,6 +639,51 @@ export function Project() {
         onClose={() => setManualOpen(false)}
         onCreated={(jobId) => setWatchJobId(jobId)}
       />
+
+      <Dialog open={postKitData !== null} onOpenChange={(o) => { if (!o) setPostKitData(null) }}>
+        <DialogContent className="border-border bg-elevated text-ink sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="font-heading text-section text-ink">Post kit</DialogTitle>
+            <DialogDescription className="text-small text-ink-muted">
+              Ready-to-paste text for YouTube, Instagram, and LinkedIn.
+            </DialogDescription>
+          </DialogHeader>
+          {postKitData ? (
+            <div className="flex max-h-[65svh] flex-col gap-3 overflow-y-auto pr-1">
+              {(
+                [
+                  ['YouTube title', postKitData.youtube_title],
+                  ['YouTube description', postKitData.youtube_description],
+                  ['Instagram caption', postKitData.instagram_caption],
+                  ['LinkedIn post', postKitData.linkedin_post],
+                ] as const
+              ).map(([label, text]) => (
+                <div
+                  key={label}
+                  className="flex flex-col gap-2 rounded-control border border-border bg-surface/60 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-small font-medium text-ink">{label}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(text).then(() => showToast('Copied'))
+                      }}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-control border border-input bg-elevated px-3 text-xs font-medium text-ink hover:bg-elevated/80"
+                    >
+                      <Copy className="size-3.5" aria-hidden />
+                      Copy
+                    </button>
+                  </div>
+                  <p className="whitespace-pre-wrap text-small leading-relaxed text-ink-muted">
+                    {text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="border-border bg-elevated text-ink sm:max-w-sm">

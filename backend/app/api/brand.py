@@ -12,11 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlmodel import Session as DBSession
 
-from app.api.deps import http_error, not_found
+from app.api.deps import get_videos_dir, http_error, not_found
 from app.auth import get_current_user
 from app.config import DATA_DIR
 from app.db import get_engine
-from app.models import User
+from app.models import User, Video
 from app.pipeline.render import ASSETS_MUSIC_DIR, ASSETS_SFX_DIR, list_audio_assets
 
 router = APIRouter(prefix="/api", tags=["brand"])
@@ -68,6 +68,59 @@ def update_custom_words(
         db.commit()
         db.refresh(user)
         return {"custom_words": user.custom_words}
+
+
+@router.get("/storage")
+def get_storage_usage(
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    from sqlmodel import select
+
+    root = videos_dir.resolve()
+    with DBSession(engine) as db:
+        videos = list(
+            db.exec(
+                select(Video)
+                .where(Video.user_id == current_user.id)
+                .order_by(Video.created_at.desc())
+            ).all()
+        )
+    projects: list[dict[str, Any]] = []
+    total_bytes = 0
+    total_source_bytes = 0
+    for video in videos:
+        vdir = (root / video.id).resolve()
+        proj_bytes = 0
+        src_bytes = 0
+        if vdir.is_relative_to(root) and vdir.is_dir():
+            for item in vdir.rglob("*"):
+                if not item.is_file():
+                    continue
+                try:
+                    sz = item.stat().st_size
+                except OSError:
+                    continue
+                proj_bytes += sz
+                if item.parent == vdir and item.name.startswith("source."):
+                    src_bytes += sz
+        total_bytes += proj_bytes
+        total_source_bytes += src_bytes
+        projects.append(
+            {
+                "video_id": video.id,
+                "title": video.title,
+                "status": video.status,
+                "total_bytes": proj_bytes,
+                "source_bytes": src_bytes,
+            }
+        )
+    return {
+        "total_bytes": total_bytes,
+        "source_bytes": total_source_bytes,
+        "projects": projects,
+    }
 
 
 def get_brand_dir() -> Path:

@@ -195,6 +195,7 @@ def test_videos_crud_retry_transcript_export_and_isolation(tmp_path: Path) -> No
                 "01-Top-Hook-Win.mp4",
                 "01-Top-Hook-Win.srt",
                 "01-Top-Hook-Win.txt",
+                "posting.txt",
             ]
             assert "Watch this." in zf.read("01-Top-Hook-Win.txt").decode("utf-8")
 

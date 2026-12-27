@@ -731,6 +731,7 @@ def export_clips_zip(
     tmp_fd, tmp_name = tempfile.mkstemp(prefix="clipstudio_export_", suffix=".zip")
     zip_path = Path(tmp_name)
     try:
+        posting_sections: list[str] = []
         with zipfile.ZipFile(zip_path, mode="w") as zf:
             for idx, clip in enumerate(clips, start=1):
                 prefix = f"{idx:02d}-{safe_filename_slug(clip.headline, fallback='clip')}"
@@ -752,9 +753,16 @@ def export_clips_zip(
                     f"{tags_line}\n\n"
                     f"Clip potential (estimate): {clip.score:.1f}/100\n"
                 )
+                posting_sections.append(f"=== {prefix} ===\n{post_text}")
                 zf.writestr(
                     f"{prefix}.txt",
                     post_text.encode("utf-8"),
+                    compress_type=zipfile.ZIP_DEFLATED,
+                )
+            if posting_sections:
+                zf.writestr(
+                    "posting.txt",
+                    ("\n".join(posting_sections)).encode("utf-8"),
                     compress_type=zipfile.ZIP_DEFLATED,
                 )
     except Exception:
@@ -770,3 +778,31 @@ def export_clips_zip(
         filename=download_name,
         background=BackgroundTask(lambda: zip_path.unlink(missing_ok=True)),
     )
+
+
+@router.post("/{video_id}/cleanup-source")
+def cleanup_video_source(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, int]:
+    video = get_owned_video(engine, video_id, current_user.id)
+    if video.status in ("waiting", "working"):
+        raise http_error(
+            409,
+            "project_busy",
+            "Wait until this project finishes before freeing space.",
+        )
+    root = videos_dir.resolve()
+    vdir = (root / video.id).resolve()
+    freed = 0
+    if vdir.is_relative_to(root) and vdir.is_dir():
+        for entry in list(vdir.iterdir()):
+            if entry.is_file() and entry.name.startswith("source."):
+                try:
+                    freed += entry.stat().st_size
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    continue
+    return {"freed_bytes": freed}

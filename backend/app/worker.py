@@ -1529,6 +1529,86 @@ def run_once(
     return True
 
 
+_INBOX_EXTS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"})
+
+
+def scan_inbox_folder(
+    engine: Engine,
+    inbox_dir: Path,
+    videos_dir: Path,
+    *,
+    seen: dict[str, tuple[int, float]],
+    now: float | None = None,
+    min_stable_seconds: float = 30.0,
+) -> int:
+    """Watch `data/inbox` and queue stable video files for the first account (`P4`)."""
+    if not inbox_dir.exists() or not inbox_dir.is_dir():
+        return 0
+    current_time = time.monotonic() if now is None else now
+    with DBSession(engine) as db:
+        owner = db.exec(select(User)).first()
+    if owner is None:
+        return 0
+
+    queued = 0
+    active_names: set[str] = set()
+    for entry in sorted(inbox_dir.iterdir()):
+        if not entry.is_file() or entry.suffix.lower() not in _INBOX_EXTS:
+            continue
+        active_names.add(entry.name)
+        try:
+            size = entry.stat().st_size
+        except OSError:
+            continue
+        prev = seen.get(entry.name)
+        if prev is None or prev[0] != size:
+            seen[entry.name] = (size, current_time)
+            continue
+        if (current_time - prev[1]) < min_stable_seconds:
+            continue
+
+        seen.pop(entry.name, None)
+        try:
+            info = probe_media(entry)
+            validate_media_info(info)
+        except IngestError:
+            failed_dir = inbox_dir / "failed"
+            failed_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(entry), str(failed_dir / entry.name))
+            continue
+
+        video = Video(
+            user_id=owner.id,
+            source_type="upload",
+            title=entry.stem[:300] or "Inbox video",
+            duration=info.duration,
+            status="waiting",
+            rights_confirmed=True,
+            language="auto",
+        )
+        with DBSession(engine) as db:
+            db.add(video)
+            db.flush()
+            target_dir = videos_dir / video.id
+            target_dir.mkdir(parents=True, exist_ok=True)
+            dest = target_dir / f"source{entry.suffix.lower()}"
+            shutil.move(str(entry), str(dest))
+            job = Job(
+                video_id=video.id,
+                type="process_video",
+                stage="get",
+                status="queued",
+                progress=0,
+            )
+            db.add(job)
+            db.commit()
+            queued += 1
+
+    for stale in [k for k in seen if k not in active_names]:
+        seen.pop(stale, None)
+    return queued
+
+
 def run_worker_loop(
     engine: Engine | None = None,
     *,
@@ -1543,6 +1623,9 @@ def run_worker_loop(
     recover_interrupted_jobs(target)
     processed = 0
     last_post_check = 0.0
+    last_inbox_check = 0.0
+    inbox_seen: dict[str, tuple[int, float]] = {}
+    inbox_dir = DATA_DIR / "inbox"
     try:
         while stop_event is None or not stop_event.is_set():
             did_work = run_once(target, handler=handler, deps=deps)
@@ -1552,6 +1635,18 @@ def run_worker_loop(
                     break
                 continue
             now_mono = time.monotonic()
+            if handler is None and (now_mono - last_inbox_check) >= 10.0:
+                last_inbox_check = now_mono
+                try:
+                    scan_inbox_folder(
+                        target,
+                        inbox_dir,
+                        (deps.videos_dir if deps else VIDEOS_DIR),
+                        seen=inbox_seen,
+                        now=now_mono,
+                    )
+                except Exception:
+                    logger.warning("Inbox folder scan failed.", exc_info=True)
             if handler is None and (now_mono - last_post_check) >= 60.0:
                 last_post_check = now_mono
                 try:
