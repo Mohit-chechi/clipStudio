@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Film, Pause, Play } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { cn } from 'cn'
-import { useClips, useSaveClip, useTranscript, useVideo } from '@/api/studio'
+import { useClips, useSaveClip, useTranscript, useVideo, useWaveform } from '@/api/studio'
 import { ActionButton } from '@/components/common/ActionButton'
 import { ChoiceGroup } from '@/components/common/ChoiceGroup'
 import { EmptyState } from '@/components/common/EmptyState'
@@ -34,6 +34,7 @@ export function ClipEditor() {
   const videoQuery = useVideo(videoId)
   const clips = useClips(videoId)
   const transcript = useTranscript(videoId)
+  const waveform = useWaveform(videoId)
   const saveCut = useSaveClip(videoId)
 
   const [tab, setTab] = useState<EditorTab>('look')
@@ -384,9 +385,73 @@ export function ClipEditor() {
             </span>
           </div>
           <span className="text-xs text-ink-muted">
-            Click Start here or End here on sentences to change the cut
+            Arrow keys adjust start/end; buttons snap to sentences
           </span>
         </div>
+
+        {(waveform.data?.peaks.length ?? 0) > 0 ? (
+          <div className="flex flex-col gap-2">
+            <div className="relative flex h-14 items-center gap-0.5 rounded-control bg-stage px-2">
+              {(waveform.data?.peaks ?? []).map((h, i, arr) => {
+                const totalDur = waveform.data?.duration || videoQuery.data?.video.duration || 1
+                const barTime = (i / Math.max(1, arr.length)) * totalDur
+                const inClip = barTime >= activeStart && barTime <= activeEnd
+                return (
+                  <div
+                    key={i}
+                    style={{ height: `${Math.max(12, Math.round(h * 100))}%` }}
+                    className={cn(
+                      'flex-1 rounded-full transition-colors',
+                      inClip ? 'bg-violet' : 'bg-ink-muted/35',
+                    )}
+                  />
+                )
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs text-ink-muted">
+              <label className="flex items-center gap-2">
+                <span className="shrink-0 tabular-nums">Start {formatTime(activeStart)}</span>
+                <input
+                  type="range"
+                  aria-label="Clip start time"
+                  min={0}
+                  max={Math.max(1, videoQuery.data?.video.duration ?? clip.end + 30)}
+                  step={0.5}
+                  value={activeStart}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    const snapped = nearbySentences.reduce(
+                      (best, s) => (Math.abs(s.start - v) < 1.2 ? s.start : best),
+                      v,
+                    )
+                    setDraftStart(snapped)
+                  }}
+                  className="h-6 flex-1 accent-lime"
+                />
+              </label>
+              <label className="flex items-center gap-2">
+                <span className="shrink-0 tabular-nums">End {formatTime(activeEnd)}</span>
+                <input
+                  type="range"
+                  aria-label="Clip end time"
+                  min={0}
+                  max={Math.max(1, videoQuery.data?.video.duration ?? clip.end + 30)}
+                  step={0.5}
+                  value={activeEnd}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    const snapped = nearbySentences.reduce(
+                      (best, s) => (Math.abs(s.end - v) < 1.2 ? s.end : best),
+                      v,
+                    )
+                    setDraftEnd(snapped)
+                  }}
+                  className="h-6 flex-1 accent-lime"
+                />
+              </label>
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex gap-1 overflow-hidden">
           {nearbySentences.slice(0, 12).map((s) => {

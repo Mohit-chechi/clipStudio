@@ -129,6 +129,9 @@ export interface ClipInfo {
   sfx?: string
   music?: string
   even_loudness?: boolean
+  denoise?: boolean
+  highlight_important?: boolean
+  highlight_words?: number[]
   is_manual?: boolean
   thumb_choice: string | null
   thumb_text: {

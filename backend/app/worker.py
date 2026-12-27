@@ -46,8 +46,10 @@ from app.pipeline.render import (
     apply_brand_logo,
     apply_raw_effects,
     burn_in_captions,
+    denoise_audio,
     mix_audio_effects,
     normalize_loudness,
+    render_dual_speaker_vertical,
     render_tracked_vertical,
     resolve_audio_asset,
 )
@@ -153,7 +155,9 @@ class WorkerDeps:
     apply_raw_effects: Callable[..., Any] = apply_raw_effects
     apply_brand_logo: Callable[..., Any] = apply_brand_logo
     mix_audio_effects: Callable[..., Any] = mix_audio_effects
+    denoise_audio: Callable[..., Any] = denoise_audio
     normalize_loudness: Callable[..., Any] = normalize_loudness
+    render_dual_speaker_vertical: Callable[..., Any] = render_dual_speaker_vertical
     write_ass_captions: Callable[..., Any] = write_ass_captions
     burn_in_captions: Callable[..., Any] = burn_in_captions
     write_srt_captions: Callable[..., Any] = write_srt_captions
@@ -661,14 +665,17 @@ def process_video_job(
             progress_bar_on = bool(clip.progress_bar)
 
             if not _nonempty_file(raw_path):
-                d.render_tracked_vertical(
-                    work_path,
-                    clip.start,
-                    clip.end,
-                    raw_path,
-                    crop_mode=crop_mode,
-                    crop_x=clip.crop_x,
-                )
+                if crop_mode == "dual":
+                    d.render_dual_speaker_vertical(work_path, clip.start, clip.end, raw_path)
+                else:
+                    d.render_tracked_vertical(
+                        work_path,
+                        clip.start,
+                        clip.end,
+                        raw_path,
+                        crop_mode=crop_mode,
+                        crop_x=clip.crop_x,
+                    )
             fx_path, eff_words, eff_start, eff_end = _apply_clip_effects_and_timing(
                 raw_path,
                 clip_dir / "raw_fx.mp4",
@@ -689,6 +696,13 @@ def process_video_job(
                 brand_ass_color = hex_to_ass_color(brand_color)
                 if brand_ass_color:
                     ass_kwargs["highlight_color"] = brand_ass_color
+                if bool(clip.highlight_important):
+                    try:
+                        hl = json.loads(clip.highlight_words or "[]")
+                        if isinstance(hl, list) and hl:
+                            ass_kwargs["highlight_word_indices"] = {int(i) for i in hl}
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        pass
                 d.write_ass_captions(
                     eff_words,
                     eff_start,
@@ -706,6 +720,7 @@ def process_video_job(
                     brand_logo_rel=brand_logo_rel,
                     sfx_name=clip.sfx,
                     music_name=clip.music,
+                    denoise=bool(clip.denoise),
                     even_loudness=bool(clip.even_loudness),
                     deps=d,
                 )
@@ -904,6 +919,7 @@ def _apply_post_render_brand_and_audio(
     brand_logo_rel: str | None,
     sfx_name: str,
     music_name: str,
+    denoise: bool = False,
     even_loudness: bool = True,
     deps: WorkerDeps,
 ) -> None:
@@ -928,6 +944,14 @@ def _apply_post_render_brand_and_audio(
             tmp_audio.replace(final_mp4)
         finally:
             tmp_audio.unlink(missing_ok=True)
+
+    if denoise:
+        tmp_denoise = final_mp4.with_name(f"{final_mp4.stem}.denoise.mp4")
+        try:
+            deps.denoise_audio(final_mp4, tmp_denoise)
+            tmp_denoise.replace(final_mp4)
+        finally:
+            tmp_denoise.unlink(missing_ok=True)
 
     if even_loudness:
         tmp_norm = final_mp4.with_name(f"{final_mp4.stem}.norm.mp4")
@@ -967,7 +991,10 @@ def render_clip_job(
         progress_bar_on = bool(clip.progress_bar)
         sfx_name = clip.sfx or "none"
         music_name = clip.music or "none"
+        denoise = bool(clip.denoise)
         even_loudness = bool(clip.even_loudness)
+        highlight_important = bool(clip.highlight_important)
+        raw_highlight_words = clip.highlight_words or "[]"
         raw_edits = clip.caption_edits
         video = db.get(Video, job.video_id)
         owner = db.get(User, video.user_id) if video is not None else None
@@ -989,9 +1016,12 @@ def render_clip_job(
     srt_path = clip_dir / "captions.srt"
     final_mp4 = clip_dir / "clip.mp4"
     try:
-        d.render_tracked_vertical(
-            work_path, start, end, raw_path, crop_mode=crop_mode, crop_x=crop_x
-        )
+        if crop_mode == "dual":
+            d.render_dual_speaker_vertical(work_path, start, end, raw_path)
+        else:
+            d.render_tracked_vertical(
+                work_path, start, end, raw_path, crop_mode=crop_mode, crop_x=crop_x
+            )
         reporter.report("render", 40)
         fx_path, eff_words, eff_start, eff_end = _apply_clip_effects_and_timing(
             raw_path,
@@ -1013,6 +1043,13 @@ def render_clip_job(
         brand_ass_color = hex_to_ass_color(brand_color)
         if brand_ass_color:
             ass_kwargs["highlight_color"] = brand_ass_color
+        if highlight_important:
+            try:
+                hl = json.loads(raw_highlight_words)
+                if isinstance(hl, list) and hl:
+                    ass_kwargs["highlight_word_indices"] = {int(i) for i in hl}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
         d.write_ass_captions(
             eff_words,
             eff_start,
@@ -1031,6 +1068,7 @@ def render_clip_job(
             brand_logo_rel=brand_logo_rel,
             sfx_name=sfx_name,
             music_name=music_name,
+            denoise=denoise,
             even_loudness=even_loudness,
             deps=d,
         )

@@ -45,7 +45,7 @@ class PatchClipRequest(BaseModel):
     style: Literal["bold_pop", "boxed", "clean", "neon_lime", "minimal"] | None = None
     caption_position: Literal["lower", "middle"] | None = None
     caption_edits: dict[str, str] | None = None
-    crop_mode: Literal["auto", "manual", "full"] | None = None
+    crop_mode: Literal["auto", "manual", "full", "dual"] | None = None
     crop_x: float | None = Field(default=None, ge=0.0, le=1.0)
     color_look: Literal["none", "bright", "warm", "mono"] | None = None
     progress_bar: bool | None = None
@@ -54,6 +54,8 @@ class PatchClipRequest(BaseModel):
     sfx: str | None = Field(default=None, max_length=64)
     music: str | None = Field(default=None, max_length=64)
     even_loudness: bool | None = None
+    denoise: bool | None = None
+    highlight_important: bool | None = None
     decision: Literal["pending", "approved", "rejected"] | None = None
 
 
@@ -176,6 +178,10 @@ def patch_clip(
             clip.music = payload.music.strip() or "none"
         if payload.even_loudness is not None:
             clip.even_loudness = payload.even_loudness
+        if payload.denoise is not None:
+            clip.denoise = payload.denoise
+        if payload.highlight_important is not None:
+            clip.highlight_important = payload.highlight_important
         if payload.decision is not None:
             clip.decision = payload.decision
 
@@ -336,6 +342,112 @@ def suggest_clip_titles(
             "Could not suggest titles right now. Please try again.",
         ) from exc
     return {"titles": titles}
+
+
+@router.post("/{clip_id}/highlights")
+def pick_clip_highlights(
+    clip_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+) -> dict[str, Any]:
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+    if transcript_path is None:
+        raise not_found("Transcript is not ready yet.")
+    try:
+        edits = json.loads(clip.caption_edits or "{}")
+    except json.JSONDecodeError:
+        edits = {}
+    words = [
+        (w.i, str(edits.get(str(w.i), w.text)) if isinstance(edits, dict) else w.text)
+        for w in load_transcript(transcript_path)
+        if w.start >= clip.start and w.end <= clip.end
+    ]
+    if not words:
+        raise http_error(400, "no_words", "No words found inside this clip.")
+    try:
+        indices = GeminiClipProvider().pick_important_words(words)
+    except LLMProviderError as exc:
+        raise http_error(400, exc.code, str(exc)) from exc
+    except Exception as exc:
+        raise http_error(
+            400,
+            "highlights_failed",
+            "Could not pick important words right now. Please try again.",
+        ) from exc
+    with DBSession(engine) as db:
+        db_clip = db.get(Clip, clip.id)
+        if db_clip is None:
+            raise not_found("Clip was not found.")
+        db_clip.highlight_words = json.dumps(indices)
+        db_clip.highlight_important = True
+        db.add(db_clip)
+        db.commit()
+        db.refresh(db_clip)
+        return {"clip": _serialize_clip(db_clip)}
+
+
+@router.get("/{clip_id}/export")
+def export_clip_aspect(
+    clip_id: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+    aspect: Literal["9:16", "1:1", "16:9"] = "9:16",
+) -> Response:
+    from app.pipeline.captions import write_ass_captions
+    from app.pipeline.render import burn_in_captions, render_aspect_export
+
+    clip, video = get_owned_clip(engine, clip_id, current_user.id)
+    slug = safe_filename_slug(clip.headline, fallback="clip")
+    if aspect == "9:16":
+        file_path = _resolve_under_base(videos_dir, clip.file_path)
+        if file_path is None:
+            raise not_found("Rendered clip video is not ready yet.")
+        return serve_range_file(file_path, request, media_type="video/mp4", download_name=f"{slug}.mp4")
+
+    root = videos_dir.resolve()
+    work_path = (root / video.id / "work.mp4").resolve()
+    if not work_path.is_relative_to(root) or not work_path.is_file():
+        raise not_found("Working video file was not found.")
+    tag = aspect.replace(":", "x")
+    clip_dir = (root / video.id / "clips" / clip.id).resolve()
+    clip_dir.mkdir(parents=True, exist_ok=True)
+    out_mp4 = clip_dir / f"clip_{tag}.mp4"
+    if not out_mp4.is_file():
+        raw_aspect = clip_dir / f"raw_{tag}.tmp.mp4"
+        ass_aspect = clip_dir / f"captions_{tag}.tmp.ass"
+        w_res, h_res = (1080, 1080) if aspect == "1:1" else (1920, 1080)
+        try:
+            render_aspect_export(work_path, clip.start, clip.end, raw_aspect, aspect)
+            transcript_path = _resolve_under_base(videos_dir, f"{video.id}/transcript.json")
+            if transcript_path is not None:
+                from app.worker import _apply_caption_edits
+
+                words = _apply_caption_edits(load_transcript(transcript_path), clip.caption_edits)
+                write_ass_captions(
+                    words,
+                    clip.start,
+                    clip.end,
+                    ass_aspect,
+                    style=clip.style,  # type: ignore[arg-type]
+                    caption_position=clip.caption_position,  # type: ignore[arg-type]
+                    headline=clip.headline,
+                    play_res_x=w_res,
+                    play_res_y=h_res,
+                )
+                burn_in_captions(raw_aspect, ass_aspect, out_mp4)
+            else:
+                raw_aspect.replace(out_mp4)
+        except RenderError as exc:
+            raise http_error(400, exc.code, str(exc)) from exc
+        finally:
+            raw_aspect.unlink(missing_ok=True)
+            ass_aspect.unlink(missing_ok=True)
+
+    return serve_range_file(out_mp4, request, media_type="video/mp4", download_name=f"{slug}-{tag}.mp4")
 
 
 @router.post("/{clip_id}/render", status_code=202)

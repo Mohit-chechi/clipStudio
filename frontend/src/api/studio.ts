@@ -256,6 +256,7 @@ export interface SavedLookPayload {
   sfx: string
   music: string
   even_loudness?: boolean
+  denoise?: boolean
 }
 
 export interface SavedLookInfo extends SavedLookPayload {
@@ -358,7 +359,7 @@ export interface ClipChanges {
   style?: 'bold_pop' | 'boxed' | 'clean' | 'neon_lime' | 'minimal'
   caption_position?: 'lower' | 'middle'
   caption_edits?: Record<string, string>
-  crop_mode?: 'auto' | 'manual' | 'full'
+  crop_mode?: 'auto' | 'manual' | 'full' | 'dual'
   crop_x?: number
   color_look?: 'none' | 'bright' | 'warm' | 'mono'
   progress_bar?: boolean
@@ -367,6 +368,8 @@ export interface ClipChanges {
   sfx?: string
   music?: string
   even_loudness?: boolean
+  denoise?: boolean
+  highlight_important?: boolean
   decision?: 'pending' | 'approved' | 'rejected'
 }
 
@@ -471,6 +474,29 @@ export function useSuggestTitles(clipId: string) {
       apiRequest<{ titles: string[] }>(`/api/clips/${clipId}/titles`, {
         method: 'POST',
       }),
+  })
+}
+
+export function usePickHighlights(videoId: string, clipId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ clip: ClipInfo }>(`/api/clips/${clipId}/highlights`, {
+        method: 'POST',
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['clips', videoId] }),
+  })
+}
+
+export function useWaveform(videoId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['waveform', videoId],
+    queryFn: () =>
+      apiRequest<{ peaks: number[]; duration: number }>(
+        `/api/videos/${videoId}/waveform?bars=240`,
+      ),
+    enabled,
+    staleTime: 5 * 60 * 1000,
   })
 }
 

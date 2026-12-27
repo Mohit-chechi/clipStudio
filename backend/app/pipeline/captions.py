@@ -263,15 +263,24 @@ def build_ass_content(
     caption_position: CaptionPosition = "lower",
     headline: str | None = None,
     highlight_color: str | None = None,
+    highlight_word_indices: set[int] | None = None,
+    play_res_x: int = PLAY_RES_X,
+    play_res_y: int = PLAY_RES_Y,
 ) -> str:
-    """Build 1080x1920 ASS content with one timed Dialogue line per spoken word."""
+    """Build ASS content (`1080x1920` default) with one timed Dialogue line per spoken word."""
     if style not in CAPTION_STYLES:
         raise ValueError(f"Unknown caption style: {style}")
     if caption_position not in _POSITION_LAYOUT:
         raise ValueError(f"Unknown caption position: {caption_position}")
     spec = CAPTION_STYLES[style]
     alignment, margin_v = _POSITION_LAYOUT[caption_position]
+    if play_res_y != PLAY_RES_Y and caption_position == "lower":
+        margin_v = max(60, round(play_res_y * 0.10))
+    scale_res = min(play_res_x / PLAY_RES_X, play_res_y / PLAY_RES_Y) if (play_res_x, play_res_y) != (PLAY_RES_X, PLAY_RES_Y) else 1.0
+    if play_res_x > play_res_y:
+        scale_res = max(0.75, scale_res)
     active_color = highlight_color or spec.highlight_color
+    headline_margin_top = round(HEADLINE_MARGIN_TOP * (play_res_y / PLAY_RES_Y)) if play_res_y != PLAY_RES_Y else HEADLINE_MARGIN_TOP
     headline_lines = wrap_headline(headline) if headline else []
     clip_duration = max(0.0, clip_end - clip_start)
     include_headline = bool(headline_lines) and clip_duration > 0
@@ -286,15 +295,15 @@ def build_ass_content(
     hindi = has_devanagari(all_text)
     caption_font = DEVANAGARI_FONT_NAME if hindi else spec.font_name
     headline_font = DEVANAGARI_FONT_NAME if hindi else HEADLINE_FONT_NAME
-    scale = DEVANAGARI_SIZE_SCALE if hindi else 1.0
+    scale = (DEVANAGARI_SIZE_SCALE if hindi else 1.0) * scale_res
     caption_size = round(spec.font_size * scale)
     headline_size = round(HEADLINE_FONT_SIZE * scale)
 
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
-        f"PlayResX: {PLAY_RES_X}",
-        f"PlayResY: {PLAY_RES_Y}",
+        f"PlayResX: {play_res_x}",
+        f"PlayResY: {play_res_y}",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
         "",
@@ -319,7 +328,7 @@ def build_ass_content(
             f"{ASS_WHITE},{ASS_WHITE},{ASS_BLACK},&H80000000&,"
             f"0,0,0,0,100,100,0,0,1,{HEADLINE_OUTLINE},{HEADLINE_SHADOW},"
             f"8,{CAPTION_SAFE_MARGIN_X},{CAPTION_SAFE_MARGIN_X},"
-            f"{HEADLINE_MARGIN_TOP},1"
+            f"{headline_margin_top},1"
         )
     lines.extend(
         [
@@ -348,10 +357,15 @@ def build_ass_content(
             if clip_end > clip_start:
                 rel_end = min(rel_end, max(rel_start + 0.01, clip_end - clip_start))
 
-            parts = [
-                f"{{\\c{active_color}}}{tok}{{\\r}}" if pos == idx else tok
-                for pos, tok in enumerate(safe_tokens)
-            ]
+            parts = []
+            for pos, tok in enumerate(safe_tokens):
+                word_i = group.words[pos].i
+                if pos == idx:
+                    parts.append(f"{{\\c{active_color}}}{tok}{{\\r}}")
+                elif highlight_word_indices and word_i in highlight_word_indices:
+                    parts.append(f"{{\\c{ASS_LIME}}}{tok}{{\\r}}")
+                else:
+                    parts.append(tok)
             lines.append(
                 f"Dialogue: 0,{format_ass_time(rel_start)},{format_ass_time(rel_end)},"
                 f"Default,,0,0,0,,{' '.join(parts)}"
@@ -369,6 +383,10 @@ def write_ass_captions(
     style: CaptionStyle = "bold_pop",
     caption_position: CaptionPosition = "lower",
     headline: str | None = None,
+    highlight_color: str | None = None,
+    highlight_word_indices: set[int] | None = None,
+    play_res_x: int = PLAY_RES_X,
+    play_res_y: int = PLAY_RES_Y,
 ) -> Path:
     """Atomically write ASS captions for `[clip_start, clip_end]` starting at zero."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -380,6 +398,10 @@ def write_ass_captions(
         style=style,
         caption_position=caption_position,
         headline=headline,
+        highlight_color=highlight_color,
+        highlight_word_indices=highlight_word_indices,
+        play_res_x=play_res_x,
+        play_res_y=play_res_y,
     )
     try:
         tmp_path.write_text(content, encoding="utf-8-sig")

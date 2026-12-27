@@ -5,6 +5,7 @@ import {
   useAudioAssets,
   useCreateSavedLook,
   useDeleteSavedLook,
+  usePickHighlights,
   useSaveClip,
   useSavedLooks,
   type SavedLookInfo,
@@ -61,6 +62,7 @@ export function DetailsTab({
   const savedLooks = useSavedLooks()
   const createLook = useCreateSavedLook()
   const deleteLook = useDeleteSavedLook()
+  const pickHighlights = usePickHighlights(videoId, clip.id)
   const [lookName, setLookName] = useState('')
   const [appliedLookMsg, setAppliedLookMsg] = useState<string | null>(null)
   const [headline, setHeadline] = useState(clip.headline)
@@ -81,6 +83,8 @@ export function DetailsTab({
   const [sfx, setSfx] = useState(clip.sfx ?? 'none')
   const [music, setMusic] = useState(clip.music ?? 'none')
   const [evenLoudness, setEvenLoudness] = useState(clip.even_loudness ?? true)
+  const [denoise, setDenoise] = useState(Boolean(clip.denoise))
+  const [highlightImportant, setHighlightImportant] = useState(Boolean(clip.highlight_important))
   const [savedMsg, setSavedMsg] = useState(false)
 
   const tags = [tag1.trim(), tag2.trim(), tag3.trim()]
@@ -102,6 +106,7 @@ export function DetailsTab({
     setSfx(look.sfx || 'none')
     setMusic(look.music || 'none')
     setEvenLoudness(look.even_loudness ?? true)
+    setDenoise(Boolean(look.denoise))
     setSavedMsg(false)
     setAppliedLookMsg(`Applied "${look.name}". Save details and apply changes to update the video.`)
     onDirtyChange(true)
@@ -122,6 +127,7 @@ export function DetailsTab({
         sfx,
         music,
         even_loudness: evenLoudness,
+        denoise,
       },
       {
         onSuccess: (data) => {
@@ -151,6 +157,8 @@ export function DetailsTab({
           sfx,
           music,
           even_loudness: evenLoudness,
+          denoise,
+          highlight_important: highlightImportant,
         },
       },
       {
@@ -392,6 +400,40 @@ export function DetailsTab({
               markDirty()
             }}
           />
+          <ToggleRow
+            label="Highlight important words"
+            hint="Colours key words in lime while other words stay white"
+            checked={highlightImportant}
+            onChange={(v) => {
+              setHighlightImportant(v)
+              markDirty()
+            }}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton
+              type="button"
+              tone="secondary"
+              busy={pickHighlights.isPending}
+              onClick={() =>
+                pickHighlights.mutate(undefined, {
+                  onSuccess: () => {
+                    setHighlightImportant(true)
+                    showToast('Important words picked')
+                  },
+                })
+              }
+            >
+              Pick important words with AI
+            </ActionButton>
+            {(clip.highlight_words?.length ?? 0) > 0 ? (
+              <span className="text-xs text-ink-muted tabular-nums">
+                {clip.highlight_words?.length} words selected
+              </span>
+            ) : null}
+          </div>
+          {pickHighlights.isError ? (
+            <ErrorBox message={pickHighlights.error.message} />
+          ) : null}
         </div>
           </>
         ) : null}
@@ -404,6 +446,15 @@ export function DetailsTab({
               checked={evenLoudness}
               onChange={(v) => {
                 setEvenLoudness(v)
+                markDirty()
+              }}
+            />
+            <ToggleRow
+              label="Clean noisy sound"
+              hint="Reduces hum and hiss before loudness balancing"
+              checked={denoise}
+              onChange={(v) => {
+                setDenoise(v)
                 markDirty()
               }}
             />

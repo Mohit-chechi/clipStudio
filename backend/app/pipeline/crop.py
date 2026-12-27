@@ -23,7 +23,7 @@ SMOOTH_ALPHA = 0.20
 MAX_SPEED_PER_SEC = 0.15
 _MAX_DETECT_WIDTH = 640
 
-CropMode = Literal["auto", "manual", "full"]
+CropMode = Literal["auto", "manual", "full", "dual"]
 
 
 @dataclass(frozen=True)

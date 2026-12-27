@@ -13,16 +13,21 @@ interface FramingTabProps {
   onDirtyChange: (dirty: boolean) => void
 }
 
-const MODE_OPTIONS: { value: 'auto' | 'manual' | 'full'; label: string; hint: string }[] = [
+const MODE_OPTIONS: {
+  value: 'auto' | 'manual' | 'full' | 'dual'
+  label: string
+  hint: string
+}[] = [
   { value: 'auto', label: 'Follow the face', hint: 'Automatic' },
+  { value: 'dual', label: 'Show both speakers', hint: 'Top and bottom' },
   { value: 'manual', label: 'I choose', hint: 'Left to right' },
   { value: 'full', label: 'Show whole picture', hint: 'Blurred background' },
 ]
 
 export function FramingTab({ videoId, clip, onDirtyChange }: FramingTabProps) {
   const save = useSaveClip(videoId)
-  const [cropMode, setCropMode] = useState<'auto' | 'manual' | 'full'>(
-    (clip.crop_mode as 'auto' | 'manual' | 'full') || 'auto',
+  const [cropMode, setCropMode] = useState<'auto' | 'manual' | 'full' | 'dual'>(
+    (clip.crop_mode as 'auto' | 'manual' | 'full' | 'dual') || 'auto',
   )
   const [cropX, setCropX] = useState(clip.crop_x ?? 0.5)
   const [aspect, setAspect] = useState(16 / 9)

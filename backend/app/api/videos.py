@@ -115,6 +115,49 @@ def _serialize_video(
     }
 
 
+@router.get("/{video_id}/waveform")
+def get_video_waveform(
+    video_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    engine: Annotated[Engine, Depends(get_engine)],
+    videos_dir: Annotated[Path, Depends(get_videos_dir)],
+    bars: int = 400,
+) -> dict[str, Any]:
+    from app.pipeline.audio import peaks, read_mono
+
+    video = get_owned_video(engine, video_id, current_user.id)
+    safe_bars = max(40, min(800, bars))
+    root = videos_dir.resolve()
+    vdir = (root / video.id).resolve()
+    if not vdir.is_relative_to(root):
+        raise not_found("Project was not found.")
+    cache_file = vdir / "waveform.json"
+    if cache_file.is_file():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached.get("peaks"), list):
+                return {"peaks": cached["peaks"], "duration": video.duration or 0.0}
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    media = vdir / "audio.wav"
+    if not media.is_file():
+        media = vdir / "work.mp4"
+    if not media.is_file():
+        raise not_found("Audio is not ready for this project.")
+    try:
+        heights = peaks(read_mono(media), bars=safe_bars)
+    except Exception as exc:
+        raise http_error(400, "waveform_failed", "Could not build the waveform.") from exc
+    tmp = vdir / "waveform.tmp.json"
+    try:
+        tmp.write_text(json.dumps({"peaks": heights}), encoding="utf-8")
+        tmp.replace(cache_file)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+    return {"peaks": heights, "duration": video.duration or 0.0}
+
+
 def _cover_clip_id(db: DBSession, video_id: str) -> str | None:
     top_clip = db.exec(
         select(Clip)
@@ -153,6 +196,9 @@ def _serialize_clip(clip: Clip) -> dict[str, Any]:
         "sfx": clip.sfx or "none",
         "music": clip.music or "none",
         "even_loudness": bool(clip.even_loudness),
+        "denoise": bool(clip.denoise),
+        "highlight_important": bool(clip.highlight_important),
+        "highlight_words": _safe_json(clip.highlight_words, []),
         "is_manual": bool(clip.is_manual),
         "thumb_choice": clip.thumb_choice,
         "thumb_text": _safe_json(clip.thumb_text, {}),

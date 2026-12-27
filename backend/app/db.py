@@ -78,8 +78,12 @@ _NEW_COLUMNS = (
     ("clips", "sfx", "VARCHAR(64) NOT NULL DEFAULT 'none'"),
     ("clips", "music", "VARCHAR(64) NOT NULL DEFAULT 'none'"),
     ("clips", "even_loudness", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("clips", "denoise", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("clips", "highlight_important", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("clips", "highlight_words", "TEXT NOT NULL DEFAULT '[]'"),
     ("clips", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
     ("saved_looks", "even_loudness", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("saved_looks", "denoise", "BOOLEAN NOT NULL DEFAULT 0"),
 )
 
 

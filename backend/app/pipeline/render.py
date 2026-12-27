@@ -1162,3 +1162,258 @@ def normalize_loudness(
         tmp_path.unlink(missing_ok=True)
         raise
     return output_path
+
+
+def denoise_audio(video_path: Path, output_path: Path) -> Path:
+    """Clean steady background noise (`L2`) before loudness normalization."""
+    if not video_path.exists() or not video_path.is_file():
+        raise RenderError("video_missing", "Clip video file was not found.")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(video_path),
+        "-af",
+        "highpass=f=80,afftdn=nf=-25",
+        "-c:v",
+        "copy",
+        *audio_encode_args(),
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("denoise_failed", "Could not clean noise from this clip.")
+        tmp_path.replace(output_path)
+    except FileNotFoundError as exc:
+        tmp_path.unlink(missing_ok=True)
+        raise RenderError(
+            "ffmpeg_missing",
+            "Video processing tool (ffmpeg) is not installed.",
+        ) from exc
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
+def _find_two_speaker_boxes(
+    work_path: Path,
+    start: float,
+    end: float,
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
+    """Detect two horizontally separated speakers and return `(x, y, w, h)` crop boxes."""
+    cap = cv2.VideoCapture(str(work_path))
+    if not cap.isOpened():
+        return None
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        frame_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        frame_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    finally:
+        cap.release()
+    if frame_w < 320 or frame_h < 180:
+        return None
+    start_f = max(0, round(start * fps))
+    end_f = min(total, max(start_f + 1, round(end * fps)))
+    samples, _w, _h = detect_faces_in_video(work_path, start_frame=start_f, end_frame=end_f)
+    centers_left: list[tuple[float, float]] = []
+    centers_right: list[tuple[float, float]] = []
+    for sample in samples:
+        if len(sample.faces) < 2:
+            continue
+        top_two = sorted(sample.faces, key=lambda f: f.area, reverse=True)[:2]
+        left_f, right_f = sorted(top_two, key=lambda f: f.center_x)
+        if right_f.center_x - left_f.center_x < frame_w * 0.15:
+            continue
+        centers_left.append((left_f.center_x, left_f.y + left_f.h / 2.0))
+        centers_right.append((right_f.center_x, right_f.y + right_f.h / 2.0))
+    if not centers_left or not centers_right:
+        return None
+
+    crop_w = min(frame_w // 2, round(frame_h * (1080 / 960)))
+    crop_h = min(frame_h, round(crop_w * (960 / 1080)))
+    crop_w = max(2, crop_w - (crop_w % 2))
+    crop_h = max(2, crop_h - (crop_h % 2))
+
+    def _box(pts: list[tuple[float, float]]) -> tuple[int, int, int, int]:
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        x = max(0, min(frame_w - crop_w, round(cx - crop_w / 2.0)))
+        y = max(0, min(frame_h - crop_h, round(cy - crop_h / 2.0)))
+        return x, y, crop_w, crop_h
+
+    return _box(centers_left), _box(centers_right)
+
+
+def render_dual_speaker_vertical(
+    work_path: Path,
+    start: float,
+    end: float,
+    output_path: Path,
+    *,
+    encoder: str | None = None,
+) -> Path:
+    """Stack two detected speakers into 1080x1920 (`L4`), falling back to `auto` if <2 faces."""
+    boxes = _find_two_speaker_boxes(work_path, start, end)
+    if boxes is None:
+        return render_tracked_vertical(
+            work_path, start, end, output_path, crop_mode="auto", encoder=encoder
+        )
+    (x1, y1, w1, h1), (x2, y2, w2, h2) = boxes
+    duration = max(0.1, end - start)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    fc = (
+        f"[0:v]split=2[a][b];"
+        f"[a]crop={w1}:{h1}:{x1}:{y1},scale=1080:960,setsar=1[top];"
+        f"[b]crop={w2}:{h2}:{x2}:{y2},scale=1080:960,setsar=1[bottom];"
+        "[top][bottom]vstack[v]"
+    )
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        f"{start:.3f}",
+        "-t",
+        f"{duration:.3f}",
+        "-i",
+        str(work_path),
+        "-filter_complex",
+        fc,
+        "-map",
+        "[v]",
+        "-map",
+        "0:a:0?",
+        "-fps_mode",
+        "cfr",
+        "-r",
+        "30",
+        *video_encode_args(encoder),
+        *audio_encode_args(),
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("dual_render_failed", "Could not render the two-speaker layout.")
+        tmp_path.replace(output_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path
+
+
+def render_aspect_export(
+    work_path: Path,
+    start: float,
+    end: float,
+    output_path: Path,
+    aspect: Literal["1:1", "16:9"],
+    *,
+    encoder: str | None = None,
+) -> Path:
+    """Cut a square (`1080x1080`) or wide (`1920x1080`) copy directly from `work.mp4` (`L5`)."""
+    if not work_path.exists() or not work_path.is_file():
+        raise RenderError("video_missing", "Working video file was not found.")
+    duration = max(0.1, end - start)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
+    if aspect == "1:1":
+        square_filter = (
+            "[0:v]split[bg][fg];"
+            "[bg]scale=1080:1080:force_original_aspect_ratio=increase,"
+            "crop=1080:1080,boxblur=24:2[b];"
+            "[fg]scale=1080:1080:force_original_aspect_ratio=decrease[f];"
+            "[b][f]overlay=(W-w)/2:(H-h)/2,setsar=1[v]"
+        )
+        filter_args = [
+            "-filter_complex",
+            square_filter,
+            "-map",
+            "[v]",
+            "-map",
+            "0:a:0?",
+        ]
+    else:
+        wide_filter = (
+            "scale=1920:1080:force_original_aspect_ratio=decrease,"
+            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1"
+        )
+        filter_args = [
+            "-vf",
+            wide_filter,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0?",
+        ]
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-ss",
+        f"{start:.3f}",
+        "-t",
+        f"{duration:.3f}",
+        "-i",
+        str(work_path),
+        *filter_args,
+        "-fps_mode",
+        "cfr",
+        "-r",
+        "30",
+        *video_encode_args(encoder),
+        *audio_encode_args(),
+        "-movflags",
+        "+faststart",
+        str(tmp_path),
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            shell=False,
+        )
+        if result.returncode != 0:
+            raise RenderError("aspect_export_failed", f"Could not export {aspect} video.")
+        tmp_path.replace(output_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return output_path

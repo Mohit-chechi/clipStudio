@@ -27,6 +27,10 @@ class _TitleList(BaseModel):
     titles: list[str]
 
 
+class _HighlightIndexList(BaseModel):
+    indices: list[int]
+
+
 class GeminiClipProvider:
     """Gemini clip-selection provider using structured JSON output (`google-genai`)."""
 
@@ -211,3 +215,37 @@ class GeminiClipProvider:
             ) from exc
         out = [t.strip()[:120] for t in parsed.titles if t.strip()]
         return out[:count]
+
+    def pick_important_words(self, words: Sequence[tuple[int, str]]) -> list[int]:
+        """Return word indexes worth highlighting in a secondary caption colour (`L3`)."""
+        if not words:
+            return []
+        api_key, model = self._resolve_credentials()
+        client = self._get_client(api_key)
+        numbered = "\n".join(f"{idx}: {text}" for idx, text in words)
+        prompt = (
+            "Pick the most impactful words to emphasize in captions (numbers, strong verbs, "
+            "key nouns). Choose at most 1 word per 4 consecutive words. "
+            "Return only indexes that appear in the list below.\n\n"
+            f"{numbered}"
+        )
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_HighlightIndexList,
+            temperature=0.0,
+        )
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=config,
+        )
+        raw = getattr(response, "text", None) or ""
+        try:
+            parsed = _HighlightIndexList.model_validate_json(raw)
+        except Exception as exc:
+            raise LLMProviderError(
+                "highlights_invalid",
+                "Could not pick important words right now. Please try again.",
+            ) from exc
+        valid = {idx for idx, _text in words}
+        return sorted({idx for idx in parsed.indices if idx in valid})

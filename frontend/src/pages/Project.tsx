@@ -511,6 +511,21 @@ export function Project() {
               </div>
 
               <div className="mt-auto flex flex-col gap-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-ink-muted">Download as</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['9:16', '1:1', '16:9'] as const).map((ratio) => (
+                      <a
+                        key={ratio}
+                        href={`/api/clips/${current.id}/export?aspect=${encodeURIComponent(ratio)}`}
+                        download
+                        className="inline-flex min-h-11 items-center justify-center rounded-control border border-input bg-elevated/60 px-2 text-xs font-medium text-ink transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                      >
+                        {ratio}
+                      </a>
+                    ))}
+                  </div>
+                </div>
                 {current.decision === 'approved' ? (
                   <ActionButton
                     tone="secondary"

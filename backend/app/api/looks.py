@@ -29,6 +29,7 @@ class CreateLookRequest(BaseModel):
     sfx: str = Field(default="none", max_length=64)
     music: str = Field(default="none", max_length=64)
     even_loudness: bool = True
+    denoise: bool = False
 
 
 def _serialize_look(look: SavedLook) -> dict[str, Any]:
@@ -44,6 +45,7 @@ def _serialize_look(look: SavedLook) -> dict[str, Any]:
         "sfx": look.sfx,
         "music": look.music,
         "even_loudness": bool(look.even_loudness),
+        "denoise": bool(look.denoise),
         "created_at": look.created_at,
     }
 
@@ -102,6 +104,7 @@ def create_look(
             sfx=sfx,
             music=music,
             even_loudness=payload.even_loudness,
+            denoise=payload.denoise,
         )
         db.add(look)
         db.commit()
